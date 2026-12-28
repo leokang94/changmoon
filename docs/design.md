@@ -119,6 +119,13 @@ apps = ["com.mitchellh.ghostty"]
 
 Hammerspoon 이 이미 잡고 있는 키 (`~/.hammerspoon/init.lua`): `cmd+h`, `cmd+alt+h`, `cmd+m`, `ctrl+alt+cmd+m`, `ctrl+alt+cmd+n`, `ctrl+alt+[`, `ctrl+alt+]`. 현재 FlashSpace 키와 겹치지 않는다. settings GUI 의 hotkey 입력은 이 목록과 충돌을 경고해야 한다.
 
+## 작업 방식
+
+- 모든 작업은 GitHub issue 를 먼저 만들고, `feat/<issue 번호>-<요약>` 같은 브랜치에서 진행해 PR 로 머지한다. 커밋·PR 본문에 `Refs #N` / `Closes #N` 을 남긴다.
+- `main` 은 repo ruleset(`protect-main`)으로 직접 push·force push·삭제를 막고 PR 머지만 허용한다. bypass actor 는 없다.
+- PR 은 CI(`check`: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`)를 통과해야 한다.
+- lint 기준은 workspace `Cargo.toml` 의 `[workspace.lints]`(clippy `all` + `pedantic`), formatting 은 `rustfmt.toml` 이다.
+
 ## 마일스톤
 
 | 단계 | 범위 | 완료 기준 |
