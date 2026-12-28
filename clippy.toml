@@ -1,1 +1,1 @@
-doc-valid-idents = ["FlashSpace", "JankyBorders", "SkyLight", "ScreenCaptureKit", "AppKit", "GPUI", "macOS", ".."]
+doc-valid-idents = ["FlashSpace", "JankyBorders", "SkyLight", "ScreenCaptureKit", "FSEvents", "AppKit", "GPUI", "macOS", ".."]
