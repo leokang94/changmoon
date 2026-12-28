@@ -8,6 +8,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+changmun-config.workspace = true
+clap.workspace = true
 
 [lints]
 workspace = true
