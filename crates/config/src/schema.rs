@@ -1,0 +1,124 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{Color, Hotkey};
+
+/// `~/.config/changmun/config.toml` 전체.
+///
+/// 모든 섹션·field 는 생략 가능하고, 생략하면 [`Default`] 값을 쓴다.
+/// 기본값은 이 repo 를 만들 당시 실제로 쓰던 JankyBorders·FlashSpace 설정이다
+/// (`docs/bordersrc.snapshot`, `docs/flashspace-settings.snapshot.json`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub border: Border,
+    pub focus: Focus,
+    pub workspace: Workspace,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Border {
+    pub enabled: bool,
+    pub style: BorderStyle,
+    /// point 단위 두께
+    pub width: f64,
+    pub active_color: Color,
+    pub inactive_color: Color,
+}
+
+impl Default for Border {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            style: BorderStyle::Round,
+            width: 10.0,
+            active_color: Color::rgb(0xf0, 0x81, 0xcd),
+            inactive_color: Color::TRANSPARENT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BorderStyle {
+    Round,
+    Square,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Focus {
+    pub left: Hotkey,
+    pub down: Hotkey,
+    pub up: Hotkey,
+    pub right: Hotkey,
+    pub next_window: Hotkey,
+    pub prev_window: Hotkey,
+    /// focus 이동 후 cursor 를 window 중앙으로 옮긴다
+    pub center_cursor: bool,
+    pub toggle_floating: Hotkey,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self {
+            left: hotkey("ctrl+shift+h"),
+            down: hotkey("ctrl+shift+j"),
+            up: hotkey("ctrl+shift+k"),
+            right: hotkey("ctrl+shift+l"),
+            next_window: hotkey("ctrl+shift+]"),
+            prev_window: hotkey("ctrl+shift+["),
+            center_cursor: true,
+            toggle_floating: hotkey("ctrl+opt+shift+f"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[allow(clippy::struct_field_names)]
+pub struct Workspace {
+    /// 다른 workspace 에 속한 앱이 focus 되면 그 workspace 로 전환한다
+    pub activate_on_focus_change: bool,
+    pub center_cursor_on_switch: bool,
+    /// 전환할 때 어느 workspace 에도 속하지 않은 앱은 숨기지 않는다
+    pub keep_unassigned_apps: bool,
+    pub switcher: Hotkey,
+    pub items: Vec<WorkspaceItem>,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            activate_on_focus_change: true,
+            center_cursor_on_switch: true,
+            keep_unassigned_apps: true,
+            switcher: hotkey("opt+tab"),
+            items: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceItem {
+    pub name: String,
+    /// SF Symbol 이름
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<Hotkey>,
+    /// `NSScreen.localizedName`. 생략하면 main display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+    /// 전환할 때 실행 중이 아닌 앱을 launch 한다
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_apps_on_activation: bool,
+    /// bundle identifier 목록
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
+fn hotkey(s: &str) -> Hotkey {
+    s.parse().expect("built-in default hotkey must parse")
+}
