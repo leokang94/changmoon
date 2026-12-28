@@ -8,6 +8,38 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+changmun-config.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry"] }
+
+dispatch2 = "0.3"
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSString",
+    "NSURL",
+    "NSObject",
+    "NSNotification",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSRunningApplication",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSStatusBarButton",
+    "NSButton",
+    "NSControl",
+    "NSResponder",
+    "NSView",
+    "NSMenu",
+    "NSMenuItem",
+    "NSImage",
+    "NSWorkspace",
+    "objc2-core-foundation",
+] }
 
 [lints]
 workspace = true
