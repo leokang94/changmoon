@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/config", "crates/daemon", "crates/cli", "crates/settings"]
+# settings 는 GPUI 를 끌고 와 빌드가 무겁다. `cargo build` 기본 대상에서 빼고
+# `cargo build -p changmun-settings` 또는 scripts/bundle.sh 에서만 빌드한다.
+default-members = ["crates/config", "crates/daemon", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+repository = "https://github.com/leokang94/changmun"
+publish = false
+
+[workspace.dependencies]
+changmun-config = { path = "crates/config" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi"] }
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# pedantic 중 이 repo 에서 신호보다 소음이 큰 것
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "allow"
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
