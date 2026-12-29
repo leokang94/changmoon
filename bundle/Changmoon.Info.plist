@@ -3,9 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
+	<string>io.github.leokang94.changmoon</string>
 	<key>CFBundleName</key>
+	<string>Changmoon</string>
 	<key>CFBundleDisplayName</key>
+	<string>Changmoon</string>
 	<key>CFBundleExecutable</key>
+	<string>changmoond</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -21,5 +25,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
+	<string>Changmoon requires Accessibility access to observe and manage window focus, borders, and workspace switching.</string>
 </dict>
 </plist>
