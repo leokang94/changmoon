@@ -16,7 +16,7 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use changmun_config::Color;
+use changmoon_config::Color;
 
 use crate::border::geometry::{
     border_frame, border_local_size, clamp_radius, color_to_cg, stroke_rect_local,

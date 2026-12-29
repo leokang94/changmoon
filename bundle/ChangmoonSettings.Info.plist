@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.leokang94.changmun.settings</string>
+	<string>io.github.leokang94.changmoon.settings</string>
 	<key>CFBundleName</key>
-	<string>Changmun Settings</string>
+	<string>Changmoon Settings</string>
 	<key>CFBundleDisplayName</key>
-	<string>Changmun Settings</string>
+	<string>Changmoon Settings</string>
 	<key>CFBundleExecutable</key>
-	<string>changmun-settings</string>
+	<string>changmoon-settings</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -23,6 +23,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Changmun Settings requires Accessibility access to configure window and workspace management settings.</string>
+	<string>Changmoon Settings requires Accessibility access to configure window and workspace management settings.</string>
 </dict>
 </plist>

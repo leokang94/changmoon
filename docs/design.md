@@ -1,4 +1,4 @@
-# changmun 설계 · 타당성 검토
+# changmoon 설계 · 타당성 검토
 
 > 상태: 검토 완료, M0 착수 전. 이 문서는 구현 세션이 따르는 single source of truth 다. 결정이 바뀌면 이 문서부터 고친다.
 
@@ -25,25 +25,25 @@ RAM 목표 때문에 "GUI framework 를 품은 상주 앱 하나"는 안 된다.
 
 ```mermaid
 flowchart LR
-  subgraph daemon["changmund (상주, UI framework 없음)"]
+  subgraph daemon["changmoond (상주, UI framework 없음)"]
     hk[hotkey<br/>Carbon] --> ws[workspace<br/>hide/activate]
     ax[AX observer<br/>focus·frame] --> border[border<br/>SkyLight overlay]
     ax --> ws
     menubar[NSStatusItem]
   end
-  cfg[(~/.config/changmun/config.toml)]
-  settings["changmun-settings<br/>(GPUI Kit, 필요할 때만 실행)"]
-  cli[changmun CLI]
+  cfg[(~/.config/changmoon/config.toml)]
+  settings["changmoon-settings<br/>(GPUI Kit, 필요할 때만 실행)"]
+  cli[changmoon CLI]
   settings -- write --> cfg
   cfg -- FSEvents reload --> daemon
   cli -- unix socket --> daemon
   menubar -- spawn --> settings
 ```
 
-- **changmund**: `objc2` + `objc2-app-kit` 만으로 만드는 accessory app (Dock 아이콘 없음, menu bar item 만). idle RSS 목표 **≤ 25 MB**, idle CPU 0.
-- **changmun-settings**: GPUI Kit 설정 앱. menu bar 에서 열 때만 실행하고 닫으면 종료한다. 바이너리 목표 **≤ 20 MB**, 실행 중 RSS ~40 MB 는 허용.
+- **changmoond**: `objc2` + `objc2-app-kit` 만으로 만드는 accessory app (Dock 아이콘 없음, menu bar item 만). idle RSS 목표 **≤ 25 MB**, idle CPU 0.
+- **changmoon-settings**: GPUI Kit 설정 앱. menu bar 에서 열 때만 실행하고 닫으면 종료한다. 바이너리 목표 **≤ 20 MB**, 실행 중 RSS ~40 MB 는 허용.
 - **config.toml**: 두 프로세스의 유일한 contract. settings 는 파일만 쓰고, daemon 은 파일 변경을 감지해 diff 를 적용한다. dotfiles 로 관리할 수 있고 GUI 없이도 손으로 고칠 수 있다.
-- **unix socket** (`$TMPDIR/changmun.sock`): CLI·settings 에서 상태 조회, workspace 전환, border 실시간 preview 처럼 파일 왕복이 어색한 명령에만 쓴다.
+- **unix socket** (`$TMPDIR/changmoon.sock`): CLI·settings 에서 상태 조회, workspace 전환, border 실시간 preview 처럼 파일 왕복이 어색한 명령에만 쓴다.
 
 > RAM 절감 폭은 크지 않다 (32 MB → ~20 MB). 실익은 **설정 통합 + 원하는 동작을 직접 만들 수 있다는 점**이다.
 
@@ -75,8 +75,8 @@ flowchart LR
 ## 권한과 code signing
 
 - 필요 권한: **Accessibility** (필수), **Screen Recording** (switcher screenshot 을 쓸 때만).
-- TCC 권한은 code signature 에 묶인다. ad-hoc 서명 바이너리는 빌드마다 서명이 바뀌어 권한이 풀린다 → 개발 초기에 **self-signed 인증서 `changmun-dev`** 를 keychain 에 만들고 모든 빌드를 그걸로 `codesign` 한다.
-- `.app` bundle 로 패키징한다. bundle id: `io.github.leokang94.changmun`, settings 는 `io.github.leokang94.changmun.settings`.
+- TCC 권한은 code signature 에 묶인다. ad-hoc 서명 바이너리는 빌드마다 서명이 바뀌어 권한이 풀린다 → 개발 초기에 **self-signed 인증서 `changmoon-dev`** 를 keychain 에 만들고 모든 빌드를 그걸로 `codesign` 한다.
+- `.app` bundle 로 패키징한다. bundle id: `io.github.leokang94.changmoon`, settings 는 `io.github.leokang94.changmoon.settings`.
 - 로그인 시 실행: `SMAppService.mainApp` (macOS 13+).
 
 ## config schema (초안)
@@ -130,15 +130,15 @@ Hammerspoon 이 이미 잡고 있는 키 (`~/.hammerspoon/init.lua`): `cmd+h`, `
 
 | 단계 | 범위 | 완료 기준 |
 | --- | --- | --- |
-| M0 | Cargo workspace (`crates/config`, `crates/daemon`, `crates/settings`, `crates/cli`), config schema + 검증, `.app` 번들링·self-signed 서명 스크립트, menu bar item | `changmund` 가 menu bar 에 뜨고 config 변경을 log 로 인지한다 |
-| M1 | border parity | `borders` 를 끄고 changmund 로 같은 모양·추종 품질 (drag 중 끌림 없음) |
+| M0 | Cargo workspace (`crates/config`, `crates/daemon`, `crates/settings`, `crates/cli`), config schema + 검증, `.app` 번들링·self-signed 서명 스크립트, menu bar item | `changmoond` 가 menu bar 에 뜨고 config 변경을 log 로 인지한다 |
+| M1 | border parity | `borders` 를 끄고 changmoond 로 같은 모양·추종 품질 (drag 중 끌림 없음) |
 | M2 | workspace parity: hotkey, 앱 할당, hide/activate, 방향 focus, next/prev, floating, cursor centering | FlashSpace 를 끄고 하루 업무 가능 |
 | M3 | settings GUI (GPUI Kit): border preview, workspace·앱 편집, hotkey recorder + 충돌 경고 | 손으로 config.toml 을 고칠 일이 없다 |
 | M4 | switcher (screenshot), 4-finger swipe, PiP, login item | FlashSpace 기능 중 쓰던 것 전부 |
-| cutover | dotfiles 에서 `borders`·FlashSpace 제거 (Brewfile, `bootstrap/steps/12-services.sh`, `.config/*`), changmun 설치 경로 추가 | — |
+| cutover | dotfiles 에서 `borders`·FlashSpace 제거 (Brewfile, `bootstrap/steps/12-services.sh`, `.config/*`), changmoon 설치 경로 추가 | — |
 
 ## 측정 방법
 
-- idle RSS: `ps -o rss= -p $(pgrep changmund)` 와 `footprint changmund`
+- idle RSS: `ps -o rss= -p $(pgrep changmoond)` 와 `footprint changmoond`
 - 바이너리 크기: `release` profile 에 `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "abort"`
 - border 추종 품질: window drag 화면 녹화로 JankyBorders 와 나란히 비교

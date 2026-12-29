@@ -10,7 +10,7 @@ use objc2_foundation::{MainThreadMarker, NSString};
 
 use crate::app::create_menu;
 
-/// status bar 에 `changmun` 항목을 만들어 반환한다.
+/// status bar 에 `changmoon` 항목을 만들어 반환한다.
 ///
 /// `target` 은 각 메뉴 액션의 수신자 (`DaemonDelegate` 인스턴스 포인터)다.
 pub fn create(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSStatusItem> {

@@ -1,6 +1,6 @@
 [package]
-name = "changmun-config"
-description = "config.toml schema, validation and migration for changmun"
+name = "changmoon-config"
+description = "config.toml schema, validation and migration for changmoon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

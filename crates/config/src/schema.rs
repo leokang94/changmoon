@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Color, Hotkey};
 
-/// `~/.config/changmun/config.toml` 전체.
+/// `~/.config/changmoon/config.toml` 전체.
 ///
 /// 모든 섹션·field 는 생략 가능하고, 생략하면 [`Default`] 값을 쓴다.
 /// 기본값은 이 repo 를 만들 당시 실제로 쓰던 JankyBorders·FlashSpace 설정이다

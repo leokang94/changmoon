@@ -1,6 +1,6 @@
-//! changmun 의 `config.toml` schema.
+//! changmoon 의 `config.toml` schema.
 //!
-//! daemon(`changmund`)과 settings app 사이의 유일한 contract 다. 파일 경로는 [`default_path`].
+//! daemon(`changmoond`)과 settings app 사이의 유일한 contract 다. 파일 경로는 [`default_path`].
 
 mod color;
 mod diff;
@@ -18,9 +18,9 @@ pub use schema::{Border, BorderStyle, Config, Focus, Workspace, WorkspaceItem};
 pub use validate::{Issue, Severity};
 
 /// 이 환경변수가 있으면 [`default_path`] 대신 그 경로를 쓴다 (개발·테스트용).
-pub const PATH_ENV: &str = "CHANGMUN_CONFIG";
+pub const PATH_ENV: &str = "CHANGMOON_CONFIG";
 
-/// `$CHANGMUN_CONFIG`, 없으면 `~/.config/changmun/config.toml`.
+/// `$CHANGMOON_CONFIG`, 없으면 `~/.config/changmoon/config.toml`.
 ///
 /// macOS 관례(`~/Library/Application Support`)가 아니라 `~/.config` 를 쓰는 건
 /// dotfiles 로 관리하기 위해서다.
@@ -30,7 +30,7 @@ pub fn default_path() -> PathBuf {
     }
     std::env::home_dir()
         .unwrap_or_else(|| PathBuf::from("/"))
-        .join(".config/changmun/config.toml")
+        .join(".config/changmoon/config.toml")
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -185,7 +185,7 @@ apps = ["com.mitchellh.ghostty"]
 
     #[test]
     fn missing_file_is_none() {
-        let path = std::env::temp_dir().join("changmun-config-test-does-not-exist.toml");
+        let path = std::env::temp_dir().join("changmoon-config-test-does-not-exist.toml");
         assert_eq!(Config::load_file(&path).unwrap(), None);
     }
 }

@@ -1,17 +1,17 @@
-//! changmun CLI — config 관리 명령.
+//! changmoon CLI — config 관리 명령.
 
 use std::{fs, path::PathBuf, process};
 
-use changmun_config::{Config, default_path, flashspace};
+use changmoon_config::{Config, default_path, flashspace};
 use clap::{Parser, Subcommand};
 
-/// changmun config 파일 첫 줄 헤더 주석
+/// changmoon config 파일 첫 줄 헤더 주석
 const HEADER: &str =
-    "# changmun config — see https://github.com/leokang94/changmun/blob/main/docs/design.md\n\n";
+    "# changmoon config — see https://github.com/leokang94/changmoon/blob/main/docs/design.md\n\n";
 
-/// changmun 창·워크스페이스 관리 도구
+/// changmoon 창·워크스페이스 관리 도구
 #[derive(Debug, Parser)]
-#[command(name = "changmun")]
+#[command(name = "changmoon")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

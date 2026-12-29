@@ -1,4 +1,4 @@
-//! changmun-settings — 설정 GUI 앱.
+//! changmoon-settings — 설정 GUI 앱.
 //!
 //! menu bar 에서 열 때만 실행되며, 창을 닫으면 프로세스가 종료된다.
 //! 실제 설정 UI 는 M3 에서 구현한다.
@@ -39,7 +39,7 @@ fn main() {
             },
             cx,
             |window, cx| {
-                window.set_window_title("changmun Settings");
+                window.set_window_title("changmoon Settings");
                 cx.new(|_| SettingsView)
             },
         )

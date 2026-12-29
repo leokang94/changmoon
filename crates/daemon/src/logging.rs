@@ -1,7 +1,7 @@
 //! tracing subscriber 초기화.
 //!
-//! stderr (ANSI 컬러 포함)와 `~/Library/Logs/changmun/changmund.log` (ANSI 없음)
-//! 두 출력에 동시에 로그를 기록한다. `env-filter` 없이 `CHANGMUN_LOG` 환경변수를
+//! stderr (ANSI 컬러 포함)와 `~/Library/Logs/changmoon/changmoond.log` (ANSI 없음)
+//! 두 출력에 동시에 로그를 기록한다. `env-filter` 없이 `CHANGMOON_LOG` 환경변수를
 //! 직접 파싱한다.
 
 use std::fs::{self, OpenOptions};
@@ -12,9 +12,9 @@ use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-/// 로그 레벨을 환경변수 `CHANGMUN_LOG` 에서 파싱한다. 기본값은 `info`.
+/// 로그 레벨을 환경변수 `CHANGMOON_LOG` 에서 파싱한다. 기본값은 `info`.
 fn parse_level() -> LevelFilter {
-    let var = std::env::var("CHANGMUN_LOG").unwrap_or_default();
+    let var = std::env::var("CHANGMOON_LOG").unwrap_or_default();
     match var.to_lowercase().trim() {
         "trace" => LevelFilter::TRACE,
         "debug" => LevelFilter::DEBUG,
@@ -30,7 +30,7 @@ fn log_dir() -> PathBuf {
     // std::env::home_dir 는 deprecated — HOME 환경변수를 직접 사용한다.
     std::env::var_os("HOME")
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
-        .join("Library/Logs/changmun")
+        .join("Library/Logs/changmoon")
 }
 
 /// stderr 와 파일 모두에 기록하는 subscriber 를 전역 default 로 등록한다.
@@ -45,7 +45,7 @@ pub fn init() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let log_file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("changmund.log"))?;
+        .open(dir.join("changmoond.log"))?;
 
     // stderr layer: ANSI 컬러 활성화
     let stderr_layer = fmt::layer().with_writer(std::io::stderr).with_ansi(true);

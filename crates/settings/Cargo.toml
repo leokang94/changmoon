@@ -1,5 +1,5 @@
 [package]
-name = "changmun-settings"
+name = "changmoon-settings"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # GPUI Kit: 창·UI framework. default-members 에서 제외되어 있으므로
-# `cargo build -p changmun-settings` 또는 scripts/bundle.sh 에서만 빌드된다.
+# `cargo build -p changmoon-settings` 또는 scripts/bundle.sh 에서만 빌드된다.
 # component / assets / x11 / web-threads 는 이 앱에서 쓰지 않으므로 비활성화.
 gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre"] }
 

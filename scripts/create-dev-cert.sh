@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# create-dev-cert.sh — changmun-dev self-signed code signing identity 를 전용 keychain 에 만든다.
+# create-dev-cert.sh — changmoon-dev self-signed code signing identity 를 전용 keychain 에 만든다.
 #
 # 왜 login keychain 이 아니라 전용 keychain 인가:
 #   login keychain 에 import 한 private key 는 partition list 에 codesign 이 없어서, 서명할 때마다
@@ -14,10 +14,10 @@
 # 사용법: scripts/create-dev-cert.sh [--keychain PATH] [--trust]
 set -euo pipefail
 
-IDENTITY_NAME="changmun-dev"
-KEYCHAIN_PATH="$HOME/Library/Keychains/changmun-dev.keychain-db"
+IDENTITY_NAME="changmoon-dev"
+KEYCHAIN_PATH="$HOME/Library/Keychains/changmoon-dev.keychain-db"
 # 전용 keychain 암호는 login keychain 의 generic password 로 보관한다 (bundle.sh 가 읽는다).
-PASS_SERVICE="changmun-dev-keychain"
+PASS_SERVICE="changmoon-dev-keychain"
 TRUST=false
 
 while [[ $# -gt 0 ]]; do
@@ -68,7 +68,7 @@ cat > "$WORK/ext.cnf" <<'EOF'
 distinguished_name = dn
 prompt = no
 [dn]
-CN = changmun-dev
+CN = changmoon-dev
 [v3_codesign]
 basicConstraints = CA:false
 keyUsage = critical,digitalSignature
