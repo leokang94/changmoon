@@ -308,33 +308,6 @@ impl DaemonDelegate {
 
 // ── run_app ───────────────────────────────────────────────────────────────────
 
-/// 1회성: 이름 변경 전 `~/.config/changmun/config.toml` 을 새 경로로 복사한다.
-///
-/// 새 경로에 파일이 이미 있거나 `$CHANGMOON_CONFIG` 로 경로를 지정했으면 아무것도 하지 않는다.
-fn migrate_legacy_config(config_path: &std::path::Path) {
-    if std::env::var_os(changmoon_config::PATH_ENV).is_some() || config_path.exists() {
-        return;
-    }
-    let Some(legacy) = std::env::home_dir().map(|h| h.join(".config/changmun/config.toml")) else {
-        return;
-    };
-    if !legacy.is_file() {
-        return;
-    }
-    let result = config_path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::copy(&legacy, config_path));
-    match result {
-        Ok(_) => tracing::info!(
-            "legacy config 이전: {} -> {}",
-            legacy.display(),
-            config_path.display()
-        ),
-        Err(e) => tracing::warn!("legacy config 이전 실패: {e}"),
-    }
-}
-
 /// `NSApplication` 을 초기화하고 메인 런 루프에 진입한다. 이 함수는 반환하지 않는다.
 pub fn run_app() -> ! {
     let mtm = MainThreadMarker::new().expect("run_app must be called on the main thread");
@@ -345,7 +318,6 @@ pub fn run_app() -> ! {
 
     // Config 디렉토리 준비.
     let config_path = changmoon_config::default_path();
-    migrate_legacy_config(&config_path);
     if let Some(parent) = config_path.parent()
         && let Err(e) = std::fs::create_dir_all(parent)
     {
