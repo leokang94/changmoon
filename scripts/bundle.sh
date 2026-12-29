@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bundle.sh — changmun 릴리스 빌드, .app 번들 조립, 서명, (선택) 설치.
+# bundle.sh — changmoon 릴리스 빌드, .app 번들 조립, 서명, (선택) 설치.
 # 사용법: scripts/bundle.sh [--install] [--no-sign] [--identity NAME]
 set -euo pipefail
 
@@ -9,7 +9,7 @@ cd "$REPO_ROOT"
 
 INSTALL=false
 NO_SIGN=false
-IDENTITY="changmun-dev"
+IDENTITY="changmoon-dev"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,18 +36,18 @@ done
 # ── 1. 버전 추출 ───────────────────────────────────────────────────────────
 VERSION="$(cargo metadata --no-deps --format-version 1 \
     | python3 -c "import sys,json; pkgs=json.load(sys.stdin)['packages']; \
-      print(next(p['version'] for p in pkgs if p['name']=='changmund'))")"
+      print(next(p['version'] for p in pkgs if p['name']=='changmoond'))")"
 echo "→ 버전: ${VERSION}"
 
 # ── 2. Release 빌드 ────────────────────────────────────────────────────────
 echo "→ cargo build --release ..."
-cargo build --release -p changmund -p changmun -p changmun-settings
+cargo build --release -p changmoond -p changmoon -p changmoon-settings
 
 # ── 3. 번들 조립 ──────────────────────────────────────────────────────────
 DIST="$REPO_ROOT/dist"
-APP="$DIST/Changmun.app"
+APP="$DIST/Changmoon.app"
 MAIN_MACOS="$APP/Contents/MacOS"
-HELPERS_APP="$APP/Contents/Helpers/Changmun Settings.app"
+HELPERS_APP="$APP/Contents/Helpers/Changmoon Settings.app"
 SETTINGS_MACOS="$HELPERS_APP/Contents/MacOS"
 
 rm -rf "$APP"
@@ -55,13 +55,13 @@ mkdir -p "$MAIN_MACOS" "$SETTINGS_MACOS"
 mkdir -p "$APP/Contents/Helpers"
 
 # 바이너리 복사
-cp "target/release/changmund"          "$MAIN_MACOS/changmund"
-cp "target/release/changmun"           "$MAIN_MACOS/changmun"
-cp "target/release/changmun-settings"  "$SETTINGS_MACOS/changmun-settings"
+cp "target/release/changmoond"          "$MAIN_MACOS/changmoond"
+cp "target/release/changmoon"           "$MAIN_MACOS/changmoon"
+cp "target/release/changmoon-settings"  "$SETTINGS_MACOS/changmoon-settings"
 
 # Info.plist 복사 + 버전 치환
-sed "s/__VERSION__/${VERSION}/g" bundle/Changmun.Info.plist          > "$APP/Contents/Info.plist"
-sed "s/__VERSION__/${VERSION}/g" bundle/ChangmunSettings.Info.plist  > "$HELPERS_APP/Contents/Info.plist"
+sed "s/__VERSION__/${VERSION}/g" bundle/Changmoon.Info.plist          > "$APP/Contents/Info.plist"
+sed "s/__VERSION__/${VERSION}/g" bundle/ChangmoonSettings.Info.plist  > "$HELPERS_APP/Contents/Info.plist"
 
 # ── 4. 코드 서명 ──────────────────────────────────────────────────────────
 if [[ "$NO_SIGN" == true ]]; then
@@ -70,8 +70,8 @@ if [[ "$NO_SIGN" == true ]]; then
 else
     # create-dev-cert.sh 가 만든 전용 keychain 을 풀고 그 안의 identity 로 서명한다.
     # login keychain 의 key 는 partition list 때문에 GUI 프롬프트에 막힌다.
-    SIGN_KEYCHAIN="$HOME/Library/Keychains/changmun-dev.keychain-db"
-    if ! KC_PASS="$(security find-generic-password -s changmun-dev-keychain -a "$USER" -w 2>/dev/null)" \
+    SIGN_KEYCHAIN="$HOME/Library/Keychains/changmoon-dev.keychain-db"
+    if ! KC_PASS="$(security find-generic-password -s changmoon-dev-keychain -a "$USER" -w 2>/dev/null)" \
         || [[ ! -f "$SIGN_KEYCHAIN" ]]; then
         echo "✗ 서명 keychain 이 없다. 먼저 scripts/create-dev-cert.sh 를 실행하라 (또는 --no-sign)." >&2
         exit 1
@@ -92,9 +92,9 @@ fi
 echo "→ 안쪽부터 서명합니다 (identity: ${SIGN_ID}) ..."
 
 # 안쪽부터: Settings helper app 내부 바이너리 → Settings.app → 메인 바이너리 → 메인 앱
-codesign "${CODESIGN_ARGS[@]}" "$SETTINGS_MACOS/changmun-settings"
+codesign "${CODESIGN_ARGS[@]}" "$SETTINGS_MACOS/changmoon-settings"
 codesign "${CODESIGN_ARGS[@]}" "$HELPERS_APP"
-codesign "${CODESIGN_ARGS[@]}" "$MAIN_MACOS/changmun"
+codesign "${CODESIGN_ARGS[@]}" "$MAIN_MACOS/changmoon"
 codesign "${CODESIGN_ARGS[@]}" "$APP"
 
 echo "→ 서명 검증 ..."
@@ -107,7 +107,7 @@ echo "── 번들 경로 ─────────────────�
 echo "  $APP"
 echo ""
 echo "── 바이너리 크기 ───────────────────────────────────────"
-for _BIN in "$MAIN_MACOS/changmund" "$MAIN_MACOS/changmun" "$SETTINGS_MACOS/changmun-settings"; do
+for _BIN in "$MAIN_MACOS/changmoond" "$MAIN_MACOS/changmoon" "$SETTINGS_MACOS/changmoon-settings"; do
     _BYTES="$(stat -f%z "$_BIN")"
     _KB=$(( _BYTES / 1024 ))
     printf "  %s: %d KB\n" "$_BIN" "$_KB"
@@ -116,13 +116,13 @@ echo ""
 
 # ── 6. 설치 (선택) ────────────────────────────────────────────────────────
 if [[ "$INSTALL" == true ]]; then
-    INSTALL_DEST="$HOME/Applications/Changmun.app"
+    INSTALL_DEST="$HOME/Applications/Changmoon.app"
 
     # 실행 중이면 종료
-    if pgrep -x changmund &>/dev/null; then
-        echo "→ 실행 중인 changmund 를 종료합니다..."
-        osascript -e 'quit app id "io.github.leokang94.changmun"' 2>/dev/null \
-            || pkill -x changmund || true
+    if pgrep -x changmoond &>/dev/null; then
+        echo "→ 실행 중인 changmoond 를 종료합니다..."
+        osascript -e 'quit app id "io.github.leokang94.changmoon"' 2>/dev/null \
+            || pkill -x changmoond || true
         sleep 1
     fi
 

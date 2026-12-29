@@ -3,7 +3,7 @@
 //! 모든 단위는 **points** (SkyLight 좌표계, top-left origin).
 //! 외부 상태 없음 → unit test 가능.
 
-use changmun_config::BorderStyle;
+use changmoon_config::BorderStyle;
 
 use crate::sys::skylight::{CgPoint, CgRect, CgSize};
 
@@ -108,10 +108,10 @@ pub fn effective_radius(
 
 // ── Color 변환 ────────────────────────────────────────────────────────────────
 
-/// `changmun_config::Color` → CoreGraphics RGBA (0.0–1.0).
+/// `changmoon_config::Color` → CoreGraphics RGBA (0.0–1.0).
 #[inline]
 #[must_use]
-pub fn color_to_cg(c: changmun_config::Color) -> (f64, f64, f64, f64) {
+pub fn color_to_cg(c: changmoon_config::Color) -> (f64, f64, f64, f64) {
     (
         f64::from(c.r) / 255.0,
         f64::from(c.g) / 255.0,
@@ -125,7 +125,7 @@ pub fn color_to_cg(c: changmun_config::Color) -> (f64, f64, f64, f64) {
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
 mod tests {
-    use changmun_config::BorderStyle;
+    use changmoon_config::BorderStyle;
 
     use super::*;
     use crate::sys::skylight::{
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn color_to_cg_white_opaque() {
-        let c = changmun_config::Color::rgb(255, 255, 255);
+        let c = changmoon_config::Color::rgb(255, 255, 255);
         let (r, g, b, a) = color_to_cg(c);
         assert!((r - 1.0).abs() < 1e-9);
         assert!((g - 1.0).abs() < 1e-9);
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn color_to_cg_transparent() {
-        let c = changmun_config::Color::TRANSPARENT;
+        let c = changmoon_config::Color::TRANSPARENT;
         let (r, g, b, a) = color_to_cg(c);
         assert_eq!(r, 0.0);
         assert_eq!(g, 0.0);
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn color_to_cg_pink() {
         // #F081CD (기본 active color)
-        let c = changmun_config::Color::rgb(0xf0, 0x81, 0xcd);
+        let c = changmoon_config::Color::rgb(0xf0, 0x81, 0xcd);
         let (r, g, b, a) = color_to_cg(c);
         assert!((r - f64::from(0xf0_u8) / 255.0).abs() < 1e-9);
         assert!((g - f64::from(0x81_u8) / 255.0).abs() < 1e-9);

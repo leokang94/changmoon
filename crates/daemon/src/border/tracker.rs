@@ -37,7 +37,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use changmun_config::{Border, Color};
+use changmoon_config::{Border, Color};
 use dispatch2::{DispatchQueue, DispatchTime};
 
 use crate::border::window::BorderWindow;
@@ -825,7 +825,7 @@ impl BorderManager {
 
     // ── 헬퍼 ─────────────────────────────────────────────────────────────────
 
-    /// wid 가 자신(changmund)의 창인지 PID 로 확인한다.
+    /// wid 가 자신(changmoond)의 창인지 PID 로 확인한다.
     fn is_own_window(&self, wid: CGWindowID) -> bool {
         let mut owner_cid: Cid = 0;
         // SAFETY: cid, wid 는 유효한 SkyLight 객체.

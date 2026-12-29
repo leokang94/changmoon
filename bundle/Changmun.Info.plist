@@ -3,13 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.leokang94.changmun</string>
 	<key>CFBundleName</key>
-	<string>Changmun</string>
 	<key>CFBundleDisplayName</key>
-	<string>Changmun</string>
 	<key>CFBundleExecutable</key>
-	<string>changmund</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,6 +21,5 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Changmun requires Accessibility access to observe and manage window focus, borders, and workspace switching.</string>
 </dict>
 </plist>

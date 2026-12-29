@@ -1,4 +1,4 @@
-//! changmund — changmun 데몬 진입점.
+//! changmoond — changmoon 데몬 진입점.
 //!
 //! 메인 스레드에서 `NSApplication` 런 루프를 돌리고,
 //! 로그·단일 인스턴스 잠금·config 감시를 초기화한다.
@@ -23,7 +23,7 @@ fn main() {
     let _lock = match lock::acquire() {
         Ok(l) => l,
         Err(e) => {
-            tracing::error!("다른 changmund 인스턴스가 이미 실행 중입니다: {e}");
+            tracing::error!("다른 changmoond 인스턴스가 이미 실행 중입니다: {e}");
             std::process::exit(1);
         }
     };

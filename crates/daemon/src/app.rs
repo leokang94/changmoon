@@ -17,7 +17,7 @@ use objc2_foundation::{
     MainThreadMarker, NSBundle, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL,
 };
 
-use changmun_config::Config;
+use changmoon_config::Config;
 
 use crate::border::tracker;
 use crate::sys::skylight::SLSMainConnectionID;
@@ -126,7 +126,7 @@ define_class!(
     // - DaemonDelegate 는 Drop 을 구현하지 않는다.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ChangmunDaemonDelegate"]
+    #[name = "ChangmoonDaemonDelegate"]
     #[ivars = DaemonDelegateIvars]
     pub struct DaemonDelegate;
 
@@ -178,7 +178,7 @@ define_class!(
             {
                 // Bundle 실행 — Helpers 경로에서 Settings.app 을 연다.
                 let settings_path =
-                    format!("{bundle_path}/Contents/Helpers/Changmun Settings.app");
+                    format!("{bundle_path}/Contents/Helpers/Changmoon Settings.app");
                 let ns_path = NSString::from_str(&settings_path);
                 let url = NSURL::fileURLWithPath(&ns_path);
                 NSWorkspace::sharedWorkspace().openURL(&url);
@@ -186,18 +186,18 @@ define_class!(
                 // Bundle 밖 실행 (cargo run 등) — 형제 바이너리를 spawn 한다.
                 match std::env::current_exe() {
                     Ok(exe) => {
-                        let sibling = exe.with_file_name("changmun-settings");
+                        let sibling = exe.with_file_name("changmoon-settings");
                         if sibling.exists() {
                             if let Err(e) = std::process::Command::new(&sibling).spawn() {
                                 tracing::warn!(
                                     path = %sibling.display(),
-                                    "changmun-settings spawn 실패: {e}"
+                                    "changmoon-settings spawn 실패: {e}"
                                 );
                             }
                         } else {
                             tracing::warn!(
                                 path = %sibling.display(),
-                                "changmun-settings 를 찾을 수 없음"
+                                "changmoon-settings 를 찾을 수 없음"
                             );
                         }
                     }
@@ -317,7 +317,8 @@ pub fn run_app() -> ! {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     // Config 디렉토리 준비.
-    let config_path = changmun_config::default_path();
+    let config_path = changmoon_config::default_path();
+    migrate_legacy_config(&config_path);
     if let Some(parent) = config_path.parent()
         && let Err(e) = std::fs::create_dir_all(parent)
     {
@@ -389,8 +390,8 @@ pub fn create_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu
     // — 구분선 —
     menu.addItem(&NSMenuItem::separatorItem(mtm));
 
-    // Quit changmun ⌘Q
-    let quit = make_menu_item(mtm, "Quit changmun", sel!(quitApp:), "q", target);
+    // Quit changmoon ⌘Q
+    let quit = make_menu_item(mtm, "Quit changmoon", sel!(quitApp:), "q", target);
     menu.addItem(&quit);
 
     menu

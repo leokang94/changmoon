@@ -1,6 +1,6 @@
 //! 단일 인스턴스 잠금.
 //!
-//! 임시 디렉토리의 `changmund.lock` 파일에 `File::try_lock`(flock, non-blocking) 을 걸어
+//! 임시 디렉토리의 `changmoond.lock` 파일에 `File::try_lock`(flock, non-blocking) 을 걸어
 //! 두 번째 실행을 차단한다. `Lock` 이 drop 되거나 프로세스가 종료되면 flock 이
 //! 자동으로 해제된다.
 
@@ -17,7 +17,7 @@ pub struct Lock {
 
 /// 잠금 파일 경로를 반환한다.
 fn lock_path() -> std::path::PathBuf {
-    std::env::temp_dir().join("changmund.lock")
+    std::env::temp_dir().join("changmoond.lock")
 }
 
 /// 잠금을 취득한다.

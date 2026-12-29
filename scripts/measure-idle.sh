@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# measure-idle.sh — changmund idle 메모리·CPU 사용량을 측정한다.
+# measure-idle.sh — changmoond idle 메모리·CPU 사용량을 측정한다.
 # 사용법: scripts/measure-idle.sh [SECONDS=30]
 set -euo pipefail
 
@@ -9,13 +9,13 @@ cd "$REPO_ROOT"
 
 SLEEP_SECS="${1:-30}"
 
-# changmund PID 확인
-PID="$(pgrep -x changmund 2>/dev/null || true)"
+# changmoond PID 확인
+PID="$(pgrep -x changmoond 2>/dev/null || true)"
 if [[ -z "$PID" ]]; then
-    echo "✗ changmund 가 실행 중이 아닙니다." >&2
+    echo "✗ changmoond 가 실행 중이 아닙니다." >&2
     exit 1
 fi
-echo "→ changmund PID: ${PID}"
+echo "→ changmoond PID: ${PID}"
 echo "→ ${SLEEP_SECS}초 대기 후 측정합니다..."
 sleep "$SLEEP_SECS"
 
@@ -43,8 +43,8 @@ fi
 echo ""
 echo "── 바이너리 크기 ───────────────────────────────────────"
 # dist/ 또는 ~/Applications 에서 바이너리 찾기
-DIST_APP="$REPO_ROOT/dist/Changmun.app"
-INSTALLED_APP="$HOME/Applications/Changmun.app"
+DIST_APP="$REPO_ROOT/dist/Changmoon.app"
+INSTALLED_APP="$HOME/Applications/Changmoon.app"
 
 if [[ -d "$DIST_APP" ]]; then
     APP_PATH="$DIST_APP"
@@ -56,12 +56,12 @@ else
 fi
 
 MAIN_MACOS="$APP_PATH/Contents/MacOS"
-SETTINGS_MACOS="$APP_PATH/Contents/Helpers/Changmun Settings.app/Contents/MacOS"
+SETTINGS_MACOS="$APP_PATH/Contents/Helpers/Changmoon Settings.app/Contents/MacOS"
 
 for BIN in \
-    "$MAIN_MACOS/changmund" \
-    "$MAIN_MACOS/changmun" \
-    "$SETTINGS_MACOS/changmun-settings"; do
+    "$MAIN_MACOS/changmoond" \
+    "$MAIN_MACOS/changmoon" \
+    "$SETTINGS_MACOS/changmoon-settings"; do
     if [[ -f "$BIN" ]]; then
         # shellcheck disable=SC2012
         ls -lh "$BIN" | awk '{printf "  %-45s %s\n", $NF, $5}'
