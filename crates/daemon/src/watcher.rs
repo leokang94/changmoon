@@ -104,14 +104,10 @@ fn debounce_loop(
             // 이벤트가 계속 오면 recv_timeout 이 다시 200 ms 대기한다.
         }
 
-        // 메인 스레드에서 reload 를 실행한다.
-        // Arc<Mutex<AppState>> 는 Send + 'static 이므로 클로저 캡처가 안전하다.
+        // 메인 스레드에서 reload 하고 border 변경을 BorderManager 에 반영한다.
         let state_clone = Arc::clone(state);
         dispatch2::DispatchQueue::main().exec_async(move || {
-            state_clone
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reload();
+            crate::app::reload_and_apply(&state_clone);
         });
     }
 }

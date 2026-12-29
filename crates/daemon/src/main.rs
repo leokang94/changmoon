@@ -6,9 +6,11 @@
 #![cfg(target_os = "macos")]
 
 mod app;
+mod border;
 mod lock;
 mod logging;
 mod status_item;
+mod sys;
 mod watcher;
 
 fn main() {

@@ -19,6 +19,9 @@ use objc2_foundation::{
 
 use changmun_config::Config;
 
+use crate::border::tracker;
+use crate::sys::skylight::SLSMainConnectionID;
+
 // ── AppState ──────────────────────────────────────────────────────────────────
 
 /// 메인 스레드와 watcher 스레드가 공유하는 config 상태.
@@ -90,6 +93,23 @@ impl AppState {
     }
 }
 
+/// config 를 다시 읽고, `border` 섹션이 바뀌었으면 `BorderManager` 에 반영한다.
+///
+/// watcher 경로와 menu `Reload Config` 가 모두 이 함수를 쓴다. 메인 스레드에서 호출해야 한다.
+pub fn reload_and_apply(state: &Mutex<AppState>) {
+    let changed_border = {
+        let mut st = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = st.config.border.clone();
+        st.reload();
+        (st.config.border != old).then(|| st.config.border.clone())
+    };
+    if let Some(border) = changed_border {
+        tracker::on_config_changed(&border);
+    }
+}
+
 // ── DaemonDelegate ────────────────────────────────────────────────────────────
 
 /// [`DaemonDelegate`] 의 ivar.
@@ -116,11 +136,7 @@ define_class!(
         /// config 를 파일에서 다시 읽어 적용한다 (Reload Config 메뉴 액션).
         #[unsafe(method(reloadConfig:))]
         fn menu_reload_config(&self, _sender: *mut AnyObject) {
-            self.ivars()
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .reload();
+            reload_and_apply(&self.ivars().state);
         }
 
         /// config 파일을 기본 에디터로 연다. 없으면 기본값으로 먼저 생성한다.
@@ -197,12 +213,19 @@ define_class!(
         fn menu_quit(&self, _sender: *mut AnyObject) {
             NSApplication::sharedApplication(self.mtm()).terminate(None);
         }
+
+        /// `NSWorkspace` 앱 활성화 알림 핸들러.
+        /// front-app 변경의 reliable fallback.
+        #[unsafe(method(workspaceAppActivated:))]
+        fn workspace_app_activated(&self, _notification: &NSNotification) {
+            crate::border::tracker::on_app_activated();
+        }
     }
 
     // ── NSApplicationDelegate ────────────────────────────────────────────────
 
     unsafe impl NSApplicationDelegate for DaemonDelegate {
-        /// 앱이 시작되면 status item 을 생성하고 FSEvents watcher 를 시작한다.
+        /// 앱이 시작되면 status item, FSEvents watcher, `BorderManager` 를 초기화한다.
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn application_did_finish_launching(&self, _notification: &NSNotification) {
             let mtm = self.mtm();
@@ -213,6 +236,48 @@ define_class!(
                 tracing::warn!("status item 이 이미 초기화되어 있음");
             }
             tracing::info!("status item created");
+
+            // BorderManager 초기화 (메인 스레드, 런 루프 진입 직전).
+            {
+                let border_config = {
+                    let st = self
+                        .ivars()
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    st.config.border.clone()
+                };
+                // SLSMainConnectionID 는 `safe fn` 으로 선언됨.
+                let cid = SLSMainConnectionID();
+                let mgr =
+                    Box::new(tracker::BorderManager::new(cid, &border_config));
+                // into_raw: Box 소유권을 G_MANAGER(global raw ptr)에 위임.
+                // 프로세스 종료 시 OS 가 메모리 회수.
+                let mgr_ptr = Box::into_raw(mgr);
+                // SAFETY: start() 는 메인 스레드에서 호출, G_MANAGER 초기화.
+                unsafe { (*mgr_ptr).start() };
+            }
+
+            // NSWorkspace 앱 활성화 알림 등록 (front-app 변경 fallback).
+            // 주의: `objc2-foundation 0.3.2` 에는 `NSNotificationCenter` feature 가 없어
+            // 타입-안전 API 사용 불가 → `msg_send!` 로 raw pointer(`*mut AnyObject`)에
+            // 직접 메시지 전송. `addObserver:selector:name:object:` 는 safe 메시지.
+            // SAFETY: NSWorkspace, notificationCenter 는 메인 스레드 접근.
+            unsafe {
+                let ws = NSWorkspace::sharedWorkspace();
+                let nc: *mut AnyObject = msg_send![&*ws, notificationCenter];
+                if !nc.is_null() {
+                    let name =
+                        NSString::from_str("NSWorkspaceDidActivateApplicationNotification");
+                    let _: () = msg_send![
+                        &*nc,
+                        addObserver: self.as_ref() as &NSObject,
+                        selector: sel!(workspaceAppActivated:),
+                        name: &*name,
+                        object: std::ptr::null::<AnyObject>()
+                    ];
+                }
+            }
 
             // 설정 파일 감시 시작.
             let config_path = {

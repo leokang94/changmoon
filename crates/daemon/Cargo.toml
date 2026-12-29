@@ -13,6 +13,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["registry"] }
 
 dispatch2 = "0.3"
+libc = "0.2"
 notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
