@@ -1,0 +1,45 @@
+Third-party code incorporated in this repository
+=================================================
+
+1. yabai — koekeishiya
+   Copyright (c) 2019 Åsmund Vikane
+   MIT License
+   https://github.com/koekeishiya/yabai
+   Files referenced: src/misc/extern.h (function declarations),
+   src/border.c (border create/resize/move/order patterns; v5.0.0).
+   Adapted in: crates/daemon/src/sys/skylight.rs,
+               crates/daemon/src/border/window.rs
+
+2. glide — The Glide Authors
+   Copyright The Glide Authors
+   MIT License or Apache License, Version 2.0
+   SPDX-License-Identifier: MIT OR Apache-2.0
+   https://github.com/glide-wm/glide
+   Files referenced: src/sys/window_server.rs
+   (SLSRegisterConnectionNotifyProc / SLSRegisterNotifyProc declarations,
+    SkylightConnection / SkylightNotifier / GlobalNotifier patterns).
+   Adapted in: crates/daemon/src/sys/skylight.rs,
+               crates/daemon/src/border/tracker.rs
+
+3. rift — acsandmann
+   Copyright for portions of rift are held by tmandry, 2025 as part of glide-wm.
+   All other copyright for rift are held by acsandmann, 2025.
+   Apache License, Version 2.0
+   Portions derived from glide (see above).
+   https://github.com/acsandmann/rift
+   Files referenced: src/sys/skylight.rs (SLSWindowTags bitflags,
+   KnownCGSEvent enum values, iterator function declarations),
+   build.rs (SkyLight framework link directives).
+   Adapted in: crates/daemon/src/sys/skylight.rs,
+               crates/daemon/build.rs
+
+The following projects were read for architectural understanding only
+(behavior described in prose, no code incorporated):
+
+- JankyBorders (FelixKratz) — GPL-3.0
+- acsandmann/cgs — GPL-3.0
+- acsandmann/riftborders — AGPL-3.0
+- OmniNull/OmniWM — GPL-2.0
+
+Full license texts are in LICENSES/ (yabai-MIT.txt, glide-MIT.txt — glide is used under
+its MIT option, rift-Apache-2.0.txt).
