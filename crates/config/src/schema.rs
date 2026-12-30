@@ -84,6 +84,9 @@ pub struct Workspace {
     /// 전환할 때 어느 workspace 에도 속하지 않은 앱은 숨기지 않는다
     pub keep_unassigned_apps: bool,
     pub switcher: Hotkey,
+    /// floating 앱(bundle identifier). 어느 workspace 로 전환해도 숨기지 않고,
+    /// focus 이동 후보에 항상 포함한다. `focus.toggle_floating` 이 이 목록을 고친다.
+    pub floating_apps: Vec<String>,
     pub items: Vec<WorkspaceItem>,
 }
 
@@ -94,6 +97,7 @@ impl Default for Workspace {
             center_cursor_on_switch: true,
             keep_unassigned_apps: true,
             switcher: hotkey("opt+tab"),
+            floating_apps: Vec::new(),
             items: Vec::new(),
         }
     }

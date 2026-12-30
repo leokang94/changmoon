@@ -5,13 +5,17 @@
 
 #![cfg(target_os = "macos")]
 
+mod actions;
 mod app;
 mod border;
+mod hotkey;
+mod ipc;
 mod lock;
 mod logging;
 mod status_item;
 mod sys;
 mod watcher;
+mod workspace;
 
 fn main() {
     // 1. 로그 초기화 — 가장 먼저 해야 이후 오류가 로그에 남는다.
