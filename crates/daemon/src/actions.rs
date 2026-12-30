@@ -133,14 +133,17 @@ mod tests {
     #[test]
     fn bindings_cover_focus_and_workspace_shortcuts_but_not_switcher() {
         let mut config = Config::default();
-        config.workspace.items.push(changmoon_config::WorkspaceItem {
-            name: "Coding".into(),
-            icon: None,
-            shortcut: Some("ctrl+shift+c".parse().unwrap()),
-            display: None,
-            open_apps_on_activation: false,
-            apps: vec![],
-        });
+        config
+            .workspace
+            .items
+            .push(changmoon_config::WorkspaceItem {
+                name: "Coding".into(),
+                icon: None,
+                shortcut: Some("ctrl+shift+c".parse().unwrap()),
+                display: None,
+                open_apps_on_activation: false,
+                apps: vec![],
+            });
         let b = Action::bindings(&config);
         assert_eq!(b.len(), 8);
         assert!(b.iter().all(|(k, _)| *k != config.workspace.switcher));

@@ -238,6 +238,14 @@ unsafe extern "C" {
     ) -> CGError;
     /// connection 의 PID 를 가져온다. yabai.
     pub fn SLSConnectionGetPID(cid: Cid, out_pid: *mut i32) -> CGError;
+    /// connection 의 PSN 을 가져온다 (SLSGetConnectionIDForPSN 의 역방향). yabai.
+    pub fn SLSGetConnectionPSN(cid: Cid, psn: *mut ProcessSerialNumber) -> CGError;
+    /// PSN 프로세스를 wid 창과 함께 front 로 가져온다. kCPSUserGenerated=0x200. yabai.
+    pub fn _SLPSSetFrontProcessWithOptions(
+        psn: *const ProcessSerialNumber,
+        wid: CGWindowID,
+        options: u32,
+    ) -> CGError;
 
     // ── Window list / query ──────────────────────────────────────────────────
     /// owner connection 이 소유한 창 목록. yabai, glide.

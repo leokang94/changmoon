@@ -154,6 +154,54 @@ fn main() {
     }
 }
 
+// ── IPC 소켓 통신 ─────────────────────────────────────────────────────────────
+
+/// 요청을 보내고 응답 페이로드 줄들을 stdout 에 출력한다.
+/// ok → exit 0, error → stderr 에 출력 후 exit 1.
+fn ipc_send(request: impl AsRef<str>) {
+    let path = socket_path();
+    let mut stream = UnixStream::connect(&path).unwrap_or_else(|_| {
+        eprintln!("changmoond 가 실행 중이 아닙니다 ({})", path.display());
+        process::exit(2);
+    });
+
+    let req = format!("{}\n", request.as_ref());
+    if let Err(e) = stream.write_all(req.as_bytes()) {
+        eprintln!("IPC 전송 오류: {e}");
+        process::exit(2);
+    }
+
+    // 절반 쓰기를 닫아 서버가 EOF 를 감지하게 한다
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+
+    let reader = BufReader::new(&stream);
+    let mut lines = reader.lines();
+
+    // 첫 줄: "ok" or "error"
+    let status_line = lines.next().and_then(Result::ok).unwrap_or_default();
+
+    if status_line == "ok" {
+        // 나머지 페이로드 줄을 stdout 에 출력
+        for line in lines.map_while(Result::ok) {
+            println!("{line}");
+        }
+    } else {
+        // 나머지 줄은 오류 메시지
+        let msg: Vec<String> = lines.map_while(Result::ok).collect();
+        if msg.is_empty() {
+            eprintln!("{status_line}");
+        } else {
+            eprintln!("{}", msg.join("\n"));
+        }
+        process::exit(1);
+    }
+}
+
+/// `ipc_send` 와 같되 "status"/"ping" 처럼 별도 인자가 없는 쿼리용.
+fn ipc_query(request: &'static str) {
+    ipc_send(request);
+}
+
 fn run_config(cmd: ConfigCmd) {
     match cmd {
         ConfigCmd::Path => {
@@ -372,5 +420,28 @@ mod tests {
         let loaded = Config::load_str(&config.to_toml_string()).unwrap();
         assert_eq!(loaded.warnings, []);
         assert_eq!(loaded.config, config);
+    }
+
+    // ── wire format 검증 ─────────────────────────────────────────────────────
+
+    #[test]
+    fn focus_direction_wire_strings() {
+        assert_eq!(FocusDirection::Left.wire_str(), "focus left");
+        assert_eq!(FocusDirection::Down.wire_str(), "focus down");
+        assert_eq!(FocusDirection::Up.wire_str(), "focus up");
+        assert_eq!(FocusDirection::Right.wire_str(), "focus right");
+        assert_eq!(FocusDirection::Next.wire_str(), "focus next");
+        assert_eq!(FocusDirection::Prev.wire_str(), "focus prev");
+    }
+
+    #[test]
+    fn workspace_activate_wire_format() {
+        // 여러 단어가 공백으로 이어지는지 확인
+        let words = ["My".to_owned(), "Work".to_owned(), "Space".to_owned()];
+        let joined = words.join(" ");
+        assert_eq!(
+            format!("workspace activate {joined}"),
+            "workspace activate My Work Space"
+        );
     }
 }

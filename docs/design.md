@@ -1,6 +1,6 @@
 # changmoon 설계 · 타당성 검토
 
-> 상태: 검토 완료, M0 착수 전. 이 문서는 구현 세션이 따르는 single source of truth 다. 결정이 바뀌면 이 문서부터 고친다.
+> 상태: M0·M1 완료, M2 진행 중. 이 문서는 구현 세션이 따르는 single source of truth 다. 결정이 바뀌면 이 문서부터 고친다.
 
 ## 목표
 
@@ -48,7 +48,7 @@ flowchart LR
 - **changmoond**: `objc2` + `objc2-app-kit` 만으로 만드는 accessory app (Dock 아이콘 없음, menu bar item 만). idle RSS 목표 **≤ 25 MB**, idle CPU 0.
 - **changmoon-settings**: GPUI Kit 설정 앱. menu bar 에서 열 때만 실행하고 닫으면 종료한다. 바이너리 목표 **≤ 20 MB**, 실행 중 RSS ~40 MB 는 허용.
 - **config.toml**: 두 프로세스의 유일한 contract. settings 는 파일만 쓰고, daemon 은 파일 변경을 감지해 diff 를 적용한다. dotfiles 로 관리할 수 있고 GUI 없이도 손으로 고칠 수 있다.
-- **unix socket** (`$TMPDIR/changmoon.sock`): CLI·settings 에서 상태 조회, workspace 전환, border 실시간 preview 처럼 파일 왕복이 어색한 명령에만 쓴다.
+- **unix socket** (`$TMPDIR/changmoon.sock`): CLI·settings 에서 상태 조회, workspace 전환, border 실시간 preview 처럼 파일 왕복이 어색한 명령에만 쓴다. 형식은 아래 "IPC" 절.
 
 > RAM 절감 폭은 크지 않다 (32 MB → ~20 MB). 실익은 **설정 통합 + 원하는 동작을 직접 만들 수 있다는 점**이다.
 
@@ -88,7 +88,8 @@ Ghostty 의 shader 는 Ghostty 자신이 그리는 화면에 적용된다. chang
 
 ## 권한과 code signing
 
-- 필요 권한: **Accessibility** (필수), **Screen Recording** (switcher screenshot 을 쓸 때만).
+- 필요 권한: **Accessibility** (같은 앱의 여러 창 중 특정 창으로 focus 를 옮길 때 필수), **Screen Recording** (switcher screenshot 을 쓸 때만).
+  - 앱 단위 전환(hide/activate)과 앱 front 이동은 권한 없이 된다. 특정 창은 `AXRaise` 로만 고를 수 있다 — macOS 27 은 yabai 식 make-key-window 이벤트 레코드(`SLPSPostEventRecordTo`)를 `kCGErrorIllegalArgument`(1002) 로 거부한다.
 - TCC 권한은 code signature 에 묶인다. ad-hoc 서명 바이너리는 빌드마다 서명이 바뀌어 권한이 풀린다 → 개발 초기에 **self-signed 인증서 `changmoon-dev`** 를 keychain 에 만들고 모든 빌드를 그걸로 `codesign` 한다.
 - `.app` bundle 로 패키징한다. bundle id: `io.github.leokang94.changmoon`, settings 는 `io.github.leokang94.changmoon.settings`.
 - 로그인 시 실행: `SMAppService.mainApp` (macOS 13+).
@@ -120,6 +121,7 @@ activate_on_focus_change = true
 center_cursor_on_switch = true
 keep_unassigned_apps = true
 switcher = "opt+tab"
+floating_apps = []        # bundle id. 전환해도 숨기지 않고 focus 후보에 항상 포함
 
 [[workspace.items]]
 name = "Coding"
@@ -146,6 +148,22 @@ color = "#F081CD"
 ## hotkey 충돌 점검
 
 Hammerspoon 이 이미 잡고 있는 키 (`~/.hammerspoon/init.lua`): `cmd+h`, `cmd+alt+h`, `cmd+m`, `ctrl+alt+cmd+m`, `ctrl+alt+cmd+n`, `ctrl+alt+[`, `ctrl+alt+]`. 현재 FlashSpace 키와 겹치지 않는다. settings GUI 의 hotkey 입력은 이 목록과 충돌을 경고해야 한다.
+
+Carbon `RegisterEventHotKey` 는 다른 프로세스가 같은 키를 잡고 있어도 성공을 돌려준다 (macOS 27 실측). 그래서 FlashSpace 와 동시에 띄우면 충돌이 log 에 드러나지 않는다 — cutover 때 FlashSpace 를 먼저 끄고 menu 의 `Reload Config` 로 다시 등록한다.
+
+## IPC
+
+`$TMPDIR/changmoon.sock` (mode 0600). client 가 UTF-8 한 줄을 보내면 daemon 이 응답하고 연결을 닫는다. 응답 첫 줄은 `ok` 또는 `error`, 그 뒤는 payload 다.
+
+| 요청 | CLI |
+| --- | --- |
+| `ping` | `changmoon ping` |
+| `status` | `changmoon status` |
+| `workspace activate <name>` | `changmoon workspace activate <name>` |
+| `focus left\|down\|up\|right\|next\|prev` | `changmoon focus <dir>` |
+| `floating toggle` | `changmoon floating toggle` |
+
+CLI exit code: 0 성공, 1 daemon 이 `error` 응답, 2 daemon 에 연결 못 함.
 
 ## 작업 방식
 
