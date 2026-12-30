@@ -1,8 +1,14 @@
 //! changmoon CLI — config 관리 명령.
 
-use std::{fs, path::PathBuf, process};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    process,
+};
 
-use changmoon_config::{Config, default_path, flashspace};
+use changmoon_config::{Config, default_path, flashspace, socket_path};
 use clap::{Parser, Subcommand};
 
 /// changmoon config 파일 첫 줄 헤더 주석
@@ -24,6 +30,66 @@ enum Cmd {
         #[command(subcommand)]
         sub: ConfigCmd,
     },
+    /// workspace 관련 명령
+    Workspace {
+        #[command(subcommand)]
+        sub: WorkspaceCmd,
+    },
+    /// 활성 workspace 안에서 창 focus 이동
+    Focus {
+        /// 이동 방향 또는 next/prev
+        direction: FocusDirection,
+    },
+    /// floating 앱 관련 명령
+    Floating {
+        #[command(subcommand)]
+        sub: FloatingCmd,
+    },
+    /// 데몬 상태 조회
+    Status,
+    /// 데몬이 살아 있는지 확인
+    Ping,
+}
+
+#[derive(Debug, Subcommand)]
+enum WorkspaceCmd {
+    /// 이름이 일치하는 workspace 로 전환
+    ///
+    /// NAME 여러 단어를 공백으로 이으면 그 전체가 workspace 이름이 된다.
+    Activate {
+        /// workspace 이름 (여러 단어 허용)
+        #[arg(required = true)]
+        name: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, clap::ValueEnum)]
+enum FocusDirection {
+    Left,
+    Down,
+    Up,
+    Right,
+    Next,
+    Prev,
+}
+
+impl FocusDirection {
+    fn wire_str(&self) -> &'static str {
+        match self {
+            Self::Left => "focus left",
+            Self::Down => "focus down",
+            Self::Up => "focus up",
+            Self::Right => "focus right",
+            Self::Next => "focus next",
+            Self::Prev => "focus prev",
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum FloatingCmd {
+    /// frontmost 앱의 floating 여부를 뒤집는다
+    Toggle,
 }
 
 #[derive(Debug, Subcommand)]
@@ -73,6 +139,18 @@ fn main() {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Config { sub } => run_config(sub),
+        Cmd::Workspace { sub } => {
+            let WorkspaceCmd::Activate { name } = sub;
+            let joined = name.join(" ");
+            ipc_send(format!("workspace activate {joined}"));
+        }
+        Cmd::Focus { direction } => ipc_send(direction.wire_str()),
+        Cmd::Floating { sub } => {
+            let FloatingCmd::Toggle = sub;
+            ipc_send("floating toggle");
+        }
+        Cmd::Status => ipc_query("status"),
+        Cmd::Ping => ipc_query("ping"),
     }
 }
 
