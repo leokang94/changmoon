@@ -36,6 +36,12 @@ pub type CFArrayRef = *mut c_void;
 pub type CFStringRef = *mut c_void;
 /// CGContext raw pointer (SLWindowContextCreate 반환).
 pub type CGContextRef = *mut c_void;
+/// CGMutablePath raw pointer (mutable CGPath).
+pub type CGMutablePathRef = *mut c_void;
+/// CGColor raw pointer.
+pub type CGColorRef = *mut c_void;
+/// CGColorSpace raw pointer.
+pub type CGColorSpaceRef = *mut c_void;
 /// CGPath raw pointer.
 pub type CGPathRef = *mut c_void;
 
@@ -211,7 +217,25 @@ unsafe extern "C" {
         transform: *const c_void,
     ) -> CGPathRef;
     pub fn CGPathRelease(path: CGPathRef);
+    /// mutable path 생성. +1 ref; CGPathRelease 필요.
+    pub fn CGPathCreateMutable() -> CGMutablePathRef;
+    /// mutable path 에 rect 추가.
+    pub fn CGPathAddRect(path: CGMutablePathRef, transform: *const c_void, rect: CgRect);
+    /// mutable path 에 다른 path 추가.
+    pub fn CGPathAddPath(path: CGMutablePathRef, transform: *const c_void, source: CGPathRef);
+    /// RGB 색공간 생성. +1 ref; CGColorSpaceRelease 필요.
+    pub fn CGColorSpaceCreateDeviceRGB() -> CGColorSpaceRef;
+    /// 색공간 해제.
+    pub fn CGColorSpaceRelease(cs: CGColorSpaceRef);
+    /// CGColor 생성 (components: [r,g,b,a]). +1 ref; CGColorRelease 필요.
+    pub fn CGColorCreate(cs: CGColorSpaceRef, components: *const f64) -> CGColorRef;
+    /// CGColor 해제.
+    pub fn CGColorRelease(color: CGColorRef);
     pub fn CGSNewRegionWithRect(rect: *const CgRect, region: *mut CFTypeRef) -> CGError;
+    /// 주 디스플레이 ID. 프라이머리 화면 좌표계(SkyLight y=0 기준)를 얻는 데 사용.
+    pub safe fn CGMainDisplayID() -> u32;
+    /// 디스플레이의 bounds (CG 좌표, top-left origin, points). 프라이머리 화면 높이 계산에 사용.
+    pub safe fn CGDisplayBounds(display_id: u32) -> CgRect;
 }
 
 // ── SkyLight extern ──────────────────────────────────────────────────────────
@@ -664,7 +688,8 @@ pub unsafe fn read_corner_radius(it: CFTypeRef, fallback: f64) -> f64 {
 /// 그림자를 없앤다. key "com.apple.WindowShadowDensity" = 0.
 ///
 /// # Safety
-/// `cid` 와 `wid` 는 유효한 connection / window.
+/// `wid` 는 유효한 window.
+#[allow(dead_code)]
 pub unsafe fn disable_shadow(wid: CGWindowID) {
     // CFDictionary 로 {"com.apple.WindowShadowDensity": 0} 생성.
     // 단순히 CFString + CFNumber 사용.
@@ -672,6 +697,7 @@ pub unsafe fn disable_shadow(wid: CGWindowID) {
 
     // CFStringCreateWithCString 를 쓰려면 추가 extern 선언이 필요하므로,
     // CoreFoundation CFSTR 매크로 대신 raw extern 을 직접 사용한다.
+    #[allow(dead_code)]
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFStringCreateWithCString(
