@@ -13,6 +13,11 @@ macOS 에서 지금 쓰는 두 도구를 하나의 Rust 앱으로 대체하고, 
 
 장기적으로는 borders·FlashSpace 기능 복제에 그치지 않고 **범용 window·workspace 관리 도구**로 키운다 (layout snap, display 이동 등 Hammerspoon 에 흩어진 기능 흡수 여지).
 
+그 위에 두 가지를 더한다.
+
+- **GUI 로 배치하기**: config 파일로도 관리할 수 있지만, settings 앱에서 앱을 workspace 로, workspace 를 monitor 로 drag 해 설정한다. 메뉴는 Border / Focus effects / Workspaces / Monitors / Hotkeys 로 나눈다.
+- **focus effects**: border 외에, focus 가 옮겨 갔을 때 잠깐 재생되는 시각 효과 (물결 링, glow 등). 프리셋으로 제공하고, 원하는 사람은 Metal shader 를 직접 등록한다 (Ghostty `custom-shader` 와 비슷한 개념).
+
 ### 비목표 (당분간)
 
 - tiling (AeroSpace·yabai 류 자동 배치)
@@ -27,7 +32,7 @@ RAM 목표 때문에 "GUI framework 를 품은 상주 앱 하나"는 안 된다.
 flowchart LR
   subgraph daemon["changmoond (상주, UI framework 없음)"]
     hk[hotkey<br/>Carbon] --> ws[workspace<br/>hide/activate]
-    ax[AX observer<br/>focus·frame] --> border[border<br/>SkyLight overlay]
+    ax[AX observer<br/>focus·frame] --> border[border·effects<br/>overlay]
     ax --> ws
     menubar[NSStatusItem]
   end
@@ -60,6 +65,15 @@ flowchart LR
 | workspace switcher (screenshot 포함) | `ScreenCaptureKit` | public, Screen Recording 권한 | 중간 |
 | 4-finger swipe 로 workspace 전환 | `MultitouchSupport.framework` | **private** | 중간 |
 | PiP 지원 | 앱별 예외 규칙 | — | 낮음 |
+| monitor 별 활성 workspace, workspace→monitor 할당 | `NSScreen` + `CGDisplayCreateUUIDFromDisplayID` 로 display 식별, 활성 workspace 를 display 마다 둠 | public | 낮음 |
+| 앱→monitor 배치 | AX 로 창 위치 변경 (`kAXPositionAttribute`) | public, Accessibility | 낮음 |
+| focus effect 프리셋 (ripple ring, glow, flash, dim-others) | target 위에 잠깐 띄우는 투명 overlay 창 + Core Animation. 렌더링은 WindowServer 가 해서 우리 프로세스 CPU·메모리는 거의 들지 않는다 | public (+ z-order 에 SkyLight) | 낮음 |
+| 사용자 Metal shader 효과 | 같은 overlay 에 `CAMetalLayer`. 효과가 켜졌을 때만 Metal 을 lazy 로 띄운다 | public | 중간 — 사용자 shader 오류·GPU 비용 |
+| 앱 화면 자체를 변형하는 효과 (보류) | `ScreenCaptureKit` 으로 창을 캡처해 shader 입력으로 쓰고 애니메이션 동안 창을 덮음 | public, Screen Recording 권한 | 높음 — 캡처 지연이 효과 시작을 늦출 수 있다 |
+
+### focus effect 가 다른 앱의 화면을 직접 바꿀 수 없는 이유
+
+Ghostty 의 shader 는 Ghostty 자신이 그리는 화면에 적용된다. changmoon 은 다른 앱의 화면을 소유하지 않으므로 할 수 있는 일은 (1) target 위·아래에 우리 overlay 를 그리는 것, (2) 창을 캡처한 이미지를 변형해 잠깐 덮어씌우는 것 두 가지뿐이다. (2) 는 권한과 지연 부담이 커서 프리셋·사용자 shader 는 (1) 로 만든다.
 
 ### border 를 public API 로만 하면 안 되는 이유
 
@@ -111,8 +125,22 @@ switcher = "opt+tab"
 name = "Coding"
 icon = "apple.terminal"   # SF Symbol
 shortcut = "ctrl+shift+c"
-display = "Built-in Retina Display"
 apps = ["com.mitchellh.ghostty"]
+
+# (M4 예정) monitor 설정. 기본 전제는 workspace 를 monitor 에 할당하는 것이고, 앱 직접 등록은 선택이다.
+# 들어오면 workspace.items[].display 는 없어지고 여기로 옮긴다.
+[[monitors]]
+name = "Built-in Retina Display"   # NSScreen.localizedName. 표시용이자 uuid 가 안 맞을 때 fallback
+uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"   # 우선 매칭
+workspaces = ["Coding"]
+apps = []                           # workspace 와 상관없이 이 monitor 에 둘 앱 (bundle id)
+
+# (M6 예정)
+[focus_effect]
+preset = "ripple"        # none | ripple | glow | flash | dim-others
+duration_ms = 350
+color = "#F081CD"
+# shader = "~/.config/changmoon/shaders/mine.metal"   # 지정하면 preset 대신 사용
 ```
 
 ## hotkey 충돌 점검
@@ -133,8 +161,11 @@ Hammerspoon 이 이미 잡고 있는 키 (`~/.hammerspoon/init.lua`): `cmd+h`, `
 | M0 | Cargo workspace (`crates/config`, `crates/daemon`, `crates/settings`, `crates/cli`), config schema + 검증, `.app` 번들링·self-signed 서명 스크립트, menu bar item | `changmoond` 가 menu bar 에 뜨고 config 변경을 log 로 인지한다 |
 | M1 | border parity | `borders` 를 끄고 changmoond 로 같은 모양·추종 품질 (drag 중 끌림 없음) |
 | M2 | workspace parity: hotkey, 앱 할당, hide/activate, 방향 focus, next/prev, floating, cursor centering | FlashSpace 를 끄고 하루 업무 가능 |
-| M3 | settings GUI (GPUI Kit): border preview, workspace·앱 편집, hotkey recorder + 충돌 경고 | 손으로 config.toml 을 고칠 일이 없다 |
-| M4 | switcher (screenshot), 4-finger swipe, PiP, login item | FlashSpace 기능 중 쓰던 것 전부 |
+| M3 ([#8](https://github.com/leokang94/changmoon/issues/8)) | border 를 Core Animation layer 기반 overlay 로 재작성 + focus effect 가 쓸 overlay 구조 | 큰 창(2500×1400 pt)이 focus 된 상태에서 idle footprint ≤ 25 MB, 모양·추종은 M1 과 같다 |
+| M4 ([#11](https://github.com/leokang94/changmoon/issues/11)) | multi-monitor: display 별 활성 workspace, `[[monitors]]` (workspace 할당 먼저, 앱 등록은 그다음), display UUID 매칭, `workspace.items[].display` 이전 | monitor 2대에서 각자 다른 workspace 가 활성이고, workspace hotkey 는 그 workspace 의 monitor 만 바꾼다 |
+| M5 ([#12](https://github.com/leokang94/changmoon/issues/12)) | settings GUI (GPUI Kit): Border / Focus effects / Workspaces / Monitors / Hotkeys 개별 메뉴, 앱→workspace·workspace→monitor drag & drop, preview, hotkey recorder + 충돌 경고 | 손으로 config.toml 을 고칠 일이 없다 |
+| M6 ([#13](https://github.com/leokang94/changmoon/issues/13)) | focus effects: overlay 프리셋 → 사용자 Metal shader. 창 내용 변형 효과는 보류 | 프리셋 선택만으로 focus 이동을 놓치지 않는다, idle footprint 영향 없음 |
+| M7 ([#14](https://github.com/leokang94/changmoon/issues/14)) | switcher (screenshot), 4-finger swipe, PiP, login item | FlashSpace 기능 중 쓰던 것 전부 |
 | cutover | dotfiles 에서 `borders`·FlashSpace 제거 (Brewfile, `bootstrap/steps/12-services.sh`, `.config/*`), changmoon 설치 경로 추가 | — |
 
 ## 측정 방법
