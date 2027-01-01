@@ -6,9 +6,15 @@ on:
   pull_request:
 
 jobs:
-  check:
-    name: check
-    runs-on: macos-15
+  # The same checks run on arm64 and Intel runners in parallel. macOS arm64
+  # runners can sit in the queue for hours, so whichever finishes first decides.
+  build:
+    name: check (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
 
     steps:
       - name: Checkout
@@ -30,3 +36,32 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace --locked
+
+  # Required status check (ruleset `protect-main`). Passes as soon as any
+  # `build` job passes, fails as soon as any fails. It cannot `needs: build`,
+  # since that would wait for the queued runner too.
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the first macOS result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOBS_URL: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          while true; do
+            conclusions=$(gh api "$JOBS_URL" --paginate \
+              --jq '.jobs[] | select(.name | startswith("check (")) | select(.status == "completed") | "\(.name)=\(.conclusion)"')
+            echo "${conclusions:-no macOS job finished yet}"
+            if grep -qE '=(failure|cancelled|timed_out)$' <<<"$conclusions"; then
+              echo "::error::a macOS check failed"
+              exit 1
+            fi
+            if grep -q '=success$' <<<"$conclusions"; then
+              exit 0
+            fi
+            sleep 20
+          done
