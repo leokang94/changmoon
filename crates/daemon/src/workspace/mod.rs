@@ -10,6 +10,7 @@
 
 mod display;
 mod focus;
+mod placement;
 mod switch;
 
 use std::collections::{HashMap, HashSet};
@@ -54,6 +55,8 @@ struct WorkspaceState {
     ws_display: Vec<String>,
     /// 연결된 디스플레이 목록.
     displays: Vec<DisplayInfo>,
+    /// `[[monitors]].apps` 로 고정된 앱: bundle id → display uuid (연결된 monitor 만).
+    pins: HashMap<String, String>,
     /// workspace 인덱스 → 마지막으로 focus 한 앱 bundle id.
     last_focused: HashMap<usize, String>,
     /// 현재 전환 진행 중 (`activate_on_focus_change` 루프 방지).
@@ -77,6 +80,7 @@ impl WorkspaceState {
             active: HashMap::new(),
             ws_display: Vec::new(),
             displays: Vec::new(),
+            pins: HashMap::new(),
             last_focused: HashMap::new(),
             switching: false,
             switch_done_at: None,
@@ -151,6 +155,10 @@ impl WorkspaceState {
             &self.config.monitors,
             &self.displays,
         );
+        self.pins = placement::pinned_apps(
+            &self.config.monitors,
+            &display::match_monitors(&self.config.monitors, &self.displays),
+        );
         tracing::debug!(
             displays = self.displays.len(),
             "디스플레이 목록·workspace 할당 갱신"
@@ -166,6 +174,43 @@ impl WorkspaceState {
             }
             self.ws_display.get(ws_idx).is_some_and(|d| d == uuid)
         });
+    }
+
+    fn placement_ctx(&self) -> placement::Ctx<'_> {
+        placement::Ctx {
+            pins: &self.pins,
+            floating: &self.config.workspace.floating_apps,
+            items: &self.config.workspace.items,
+            ws_display: &self.ws_display,
+            active: &self.active,
+        }
+    }
+
+    /// (bundle id, display uuid) 목록대로 실행 중인 앱의 창을 옮긴다.
+    /// Accessibility 권한이 없으면 아무것도 하지 않는다.
+    ///
+    /// # Safety
+    /// 메인 스레드.
+    unsafe fn place_apps(&self, targets: &[(String, String)]) {
+        if targets.is_empty() || !crate::sys::ax::ax_is_trusted() {
+            return;
+        }
+        for (bundle, uuid) in targets {
+            if let Some(&pid) = self.bundle_to_pid.get(bundle) {
+                // SAFETY: 메인 스레드, trusted 확인함.
+                unsafe { placement::move_app_windows(pid, bundle, uuid, &self.displays) };
+            }
+        }
+    }
+
+    /// 고정된 앱 전체를 제자리로 옮긴다 (시작·config reload·화면 구성 변경 시).
+    ///
+    /// # Safety
+    /// 메인 스레드.
+    unsafe fn place_pinned_apps(&self) {
+        let targets = placement::pinned_targets(&self.placement_ctx());
+        // SAFETY: 메인 스레드.
+        unsafe { self.place_apps(&targets) };
     }
 
     /// 숨겨진 앱 PID 집합을 반환한다.
@@ -336,6 +381,12 @@ impl WorkspaceState {
 
         // active workspace 갱신 (해당 display 만).
         self.active.insert(target_display.clone(), idx);
+
+        // 대상 workspace 의 창을 그 display 로 옮긴다 (고정된 앱은 고정된 display 로).
+        let targets = placement::switch_targets(&self.placement_ctx(), idx);
+        // SAFETY: 메인 스레드.
+        unsafe { self.place_apps(&targets) };
+
         self.switching = false;
         self.switch_done_at = Some(Instant::now());
 
@@ -603,6 +654,12 @@ pub fn start(config: &Config) {
             "Accessibility 권한 없음 — AX window raise 비활성. 시스템 환경설정에서 허용 필요."
         );
     }
+
+    // SAFETY: 메인 스레드.
+    if let Some(st) = unsafe { get_state() } {
+        // SAFETY: 메인 스레드.
+        unsafe { st.place_pinned_apps() };
+    }
 }
 
 /// `focus` 또는 `workspace` 또는 `monitors` 섹션이 바뀐 config 로 reload 됐을 때.
@@ -612,6 +669,8 @@ pub fn on_config_changed(config: &Config) {
         st.config = config.clone();
         // SAFETY: 메인 스레드.
         unsafe { st.refresh_displays_and_assign() };
+        // SAFETY: 메인 스레드.
+        unsafe { st.place_pinned_apps() };
         tracing::debug!("workspace config 갱신");
     }
 }
@@ -622,6 +681,8 @@ pub fn on_screen_changed() {
     if let Some(st) = unsafe { get_state() } {
         // SAFETY: 메인 스레드.
         unsafe { st.refresh_displays_and_assign() };
+        // SAFETY: 메인 스레드.
+        unsafe { st.place_pinned_apps() };
         tracing::info!("화면 구성 변경 → 디스플레이·workspace 할당 갱신");
     }
 }
@@ -639,7 +700,24 @@ pub fn on_app_launched(app: &NSRunningApplication) {
     let pid: i32 = unsafe { msg_send![app, processIdentifier] };
     if pid > 0 && !bid.is_empty() {
         st.pid_to_bundle.insert(pid, bid.clone());
-        st.bundle_to_pid.insert(bid, pid);
+        st.bundle_to_pid.insert(bid.clone(), pid);
+    }
+    // 창은 실행 직후에 바로 생기지 않으므로 잠시 뒤 두 번 배치를 시도한다.
+    for delay_ms in [500, 1500] {
+        let bid = bid.clone();
+        let _ = DispatchQueue::main().after(
+            DispatchTime::try_from(Duration::from_millis(delay_ms))
+                .unwrap_or(DispatchTime::FOREVER),
+            move || {
+                // SAFETY: dispatch_after 는 메인 큐에서 실행.
+                if let Some(st) = unsafe { get_state() }
+                    && let Some(uuid) = placement::launch_target(&st.placement_ctx(), &bid)
+                {
+                    // SAFETY: 메인 스레드.
+                    unsafe { st.place_apps(&[(bid, uuid)]) };
+                }
+            },
+        );
     }
 }
 

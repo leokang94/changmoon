@@ -1,7 +1,8 @@
 //! Display 열거·할당.
 //!
 //! [`current_displays`] 는 `NSScreen.screens` 로 연결된 모든 디스플레이를 열거한다.
-//! [`assign`] 은 workspace 들을 display 에 할당하는 순수 함수다.
+//! [`match_monitors`] 는 `[[monitors]]` 항목을 연결된 display 에 연결하고,
+//! [`assign`] 은 workspace 들을 display 에 할당한다. 둘 다 순수 함수다.
 //! [`display_for_point`] 는 좌표로 display 를 찾는다.
 
 use std::collections::{HashMap, HashSet};
@@ -9,13 +10,14 @@ use std::ptr::null_mut;
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSRect, NSString};
 
+use crate::border::geometry::sl_to_cocoa_y;
 use changmoon_config::{Monitor, WorkspaceItem};
 
 use crate::sys::skylight::{
     CFStringRef, CFUUIDCreateString, CFUUIDRef, CGDisplayBounds, CGDisplayCreateUUIDFromDisplayID,
-    CGMainDisplayID, CgRect, OwnedCf, cf_string_to_string,
+    CGMainDisplayID, CgPoint, CgRect, CgSize, OwnedCf, cf_string_to_string,
 };
 
 /// 연결된 디스플레이 정보.
@@ -30,6 +32,8 @@ pub struct DisplayInfo {
     pub name: String,
     /// global top-left 기준 좌표 (CG/SkyLight 좌표계, top-left origin).
     pub frame: CgRect,
+    /// menu bar·Dock 을 뺀 영역 (`NSScreen.visibleFrame`), `frame` 과 같은 좌표계.
+    pub visible_frame: CgRect,
     /// `CGMainDisplayID() == id`.
     pub is_main: bool,
 }
@@ -47,6 +51,8 @@ pub unsafe fn current_displays() -> Vec<DisplayInfo> {
     // SAFETY: screens 는 NSArray.
     let count: usize = unsafe { msg_send![screens, count] };
     let main_id = CGMainDisplayID();
+    // Cocoa(bottom-left) ↔ CG(top-left) 변환 기준은 primary display 높이.
+    let primary_height = CGDisplayBounds(main_id).size.height;
     let mut result = Vec::with_capacity(count);
 
     for i in 0..count {
@@ -91,12 +97,27 @@ pub unsafe fn current_displays() -> Vec<DisplayInfo> {
         // frame: CGDisplayBounds 는 CG 좌표계 (top-left origin, primary display 기준).
         let frame = CGDisplayBounds(display_id);
 
+        // SAFETY: visibleFrame 는 NSRect 를 반환하는 NSScreen 메서드.
+        let vf: NSRect = unsafe { msg_send![screen, visibleFrame] };
+        let visible_frame = CgRect {
+            origin: CgPoint {
+                x: vf.origin.x,
+                // 같은 공식이 양방향 변환이다 (primary_height - y - h).
+                y: sl_to_cocoa_y(vf.origin.y, vf.size.height, primary_height),
+            },
+            size: CgSize {
+                width: vf.size.width,
+                height: vf.size.height,
+            },
+        };
+
         let is_main = display_id == main_id;
         result.push(DisplayInfo {
             id: display_id,
             uuid,
             name,
             frame,
+            visible_frame,
             is_main,
         });
     }
@@ -128,13 +149,49 @@ unsafe fn display_uuid(display_id: u32) -> String {
         .to_ascii_lowercase()
 }
 
+/// `[[monitors]]` 항목을 연결된 display 에 연결한다.
+///
+/// 반환값: `Vec<Option<String>>` (인덱스 = `monitors` 내 위치, 값 = display uuid, 연결 안 됨 = `None`).
+///
+/// uuid 일치(대소문자 무시)가 우선이고, 없으면 이름으로 찾는다.
+/// 이름 매칭은 이미 다른 monitor 가 점유한 display 를 제외한다.
+pub fn match_monitors(monitors: &[Monitor], displays: &[DisplayInfo]) -> Vec<Option<String>> {
+    let mut matched: Vec<Option<String>> = vec![None; monitors.len()];
+    let mut claimed: HashSet<&str> = HashSet::new();
+
+    // UUID pass
+    for (mi, mon) in monitors.iter().enumerate() {
+        if let Some(muuid) = &mon.uuid
+            && let Some(d) = displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(muuid))
+        {
+            matched[mi] = Some(d.uuid.clone());
+            claimed.insert(d.uuid.as_str());
+        }
+    }
+
+    // Name pass (점유되지 않은 display 에서만)
+    for (mi, mon) in monitors.iter().enumerate() {
+        if matched[mi].is_some() {
+            continue;
+        }
+        if let Some(d) = displays
+            .iter()
+            .filter(|d| !claimed.contains(d.uuid.as_str()))
+            .find(|d| d.name == mon.name)
+        {
+            matched[mi] = Some(d.uuid.clone());
+            claimed.insert(d.uuid.as_str());
+        }
+    }
+    matched
+}
+
 /// workspace 들을 display 에 할당한다.
 ///
 /// 반환값: `Vec<String>` (인덱스 = `workspaces` 내 위치, 값 = display uuid).
 ///
 /// 할당 규칙:
-/// 1. monitor 를 display 에 연결: uuid 일치(대소문자 무시) 우선; 없으면 이름으로.
-///    이름 매칭은 uuid 로 이미 점유된 display 를 제외한다.
+/// 1. monitor 를 display 에 연결한다 ([`match_monitors`]).
 /// 2. 연결된 monitor 에 포함된 workspace → 그 display.
 /// 3. 연결 안 된 monitor 에 속하거나, 어떤 monitor 에도 없으면 → main display.
 pub fn assign(
@@ -147,34 +204,7 @@ pub fn assign(
         .find(|d| d.is_main)
         .map(|d| d.uuid.clone())
         .unwrap_or_default();
-
-    // UUID pass: monitor → display uuid
-    let mut monitor_display: HashMap<usize, String> = HashMap::new();
-    let mut uuid_claimed: HashSet<String> = HashSet::new();
-
-    for (mi, mon) in monitors.iter().enumerate() {
-        if let Some(muuid) = &mon.uuid
-            && let Some(d) = displays.iter().find(|d| d.uuid.eq_ignore_ascii_case(muuid))
-        {
-            monitor_display.insert(mi, d.uuid.clone());
-            uuid_claimed.insert(d.uuid.clone());
-        }
-    }
-
-    // Name pass (uuid 로 점유되지 않은 display 에서만)
-    for (mi, mon) in monitors.iter().enumerate() {
-        if monitor_display.contains_key(&mi) {
-            continue;
-        }
-        if let Some(d) = displays
-            .iter()
-            .filter(|d| !uuid_claimed.contains(&d.uuid))
-            .find(|d| d.name == mon.name)
-        {
-            monitor_display.insert(mi, d.uuid.clone());
-            uuid_claimed.insert(d.uuid.clone());
-        }
-    }
+    let monitor_display = match_monitors(monitors, displays);
 
     // workspace → monitor index
     let mut ws_to_monitor: HashMap<usize, usize> = HashMap::new();
@@ -186,15 +216,11 @@ pub fn assign(
         }
     }
 
-    // Build result: workspace 인덱스 → display uuid
-    workspaces
-        .iter()
-        .enumerate()
-        .map(|(wi, _)| {
+    (0..workspaces.len())
+        .map(|wi| {
             ws_to_monitor
                 .get(&wi)
-                .and_then(|mi| monitor_display.get(mi))
-                .cloned()
+                .and_then(|&mi| monitor_display[mi].clone())
                 .unwrap_or_else(|| main_uuid.clone())
         })
         .collect()
@@ -216,10 +242,35 @@ pub fn display_for_point(displays: &[DisplayInfo], x: f64, y: f64) -> Option<&Di
 
 // ── 단위 테스트 ────────────────────────────────────────────────────────────
 
+/// 테스트용 display. `x` 에서 시작하는 2560×1440 display 이고, 위쪽 25 pt 가 menu bar 다.
+#[cfg(test)]
+pub(super) fn test_display(id: u32, uuid: &str, name: &str, is_main: bool, x: f64) -> DisplayInfo {
+    let frame = CgRect {
+        origin: CgPoint { x, y: 0.0 },
+        size: CgSize {
+            width: 2560.0,
+            height: 1440.0,
+        },
+    };
+    DisplayInfo {
+        id,
+        uuid: uuid.to_ascii_lowercase(),
+        name: name.into(),
+        frame,
+        visible_frame: CgRect {
+            origin: CgPoint { x, y: 25.0 },
+            size: CgSize {
+                width: 2560.0,
+                height: 1415.0,
+            },
+        },
+        is_main,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sys::skylight::{CgPoint, CgSize};
 
     fn ws(name: &str) -> WorkspaceItem {
         WorkspaceItem {
@@ -241,19 +292,7 @@ mod tests {
     }
 
     fn disp(id: u32, uuid: &str, name: &str, is_main: bool, x: f64) -> DisplayInfo {
-        DisplayInfo {
-            id,
-            uuid: uuid.to_ascii_lowercase(),
-            name: name.into(),
-            frame: CgRect {
-                origin: CgPoint { x, y: 0.0 },
-                size: CgSize {
-                    width: 2560.0,
-                    height: 1440.0,
-                },
-            },
-            is_main,
-        }
+        test_display(id, uuid, name, is_main, x)
     }
 
     const MAIN: &str = "aaaaaa";

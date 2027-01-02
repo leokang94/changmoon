@@ -131,11 +131,15 @@ apps = ["com.mitchellh.ghostty"]
 
 # monitor 설정. workspace.items[].display 는 없어졌고 여기서 설정한다.
 # uuid 로 우선 매칭하고, 없으면 name 으로 fallback. 연결 안 된 monitor 의 workspace 는 main display 로 간다.
+# workspace 로 전환하면 그 workspace 앱의 창을 workspace 의 monitor 로 옮긴다
+# (같은 앱이 다른 monitor 의 활성 workspace 에도 있으면 옮기지 않는다).
+# floating 앱과 최소화·전체 화면 창은 옮기지 않는다.
 [[monitors]]
 name = "Built-in Retina Display"   # NSScreen.localizedName. 표시용이자 uuid 불일치 시 fallback
 uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"   # CGDisplayCreateUUIDFromDisplayID 문자열
 workspaces = ["Coding"]
-apps = []                           # 이 monitor 에 고정할 앱 bundle id (배치는 M4 part 2 예정)
+apps = []                           # 이 monitor 에 고정할 앱 bundle id. workspace 할당보다 우선하고,
+                                    # 시작·config reload·monitor 연결 변경·앱 실행 때 창을 이 monitor 로 옮긴다
 
 # (M6 예정)
 [focus_effect]
