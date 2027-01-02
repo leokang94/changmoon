@@ -185,8 +185,8 @@ CLI exit code: 0 성공, 1 daemon 이 `error` 응답, 2 daemon 에 연결 못 �
 | M2 | workspace parity: hotkey, 앱 할당, hide/activate, 방향 focus, next/prev, floating, cursor centering | FlashSpace 를 끄고 하루 업무 가능 |
 | M3 ([#8](https://github.com/leokang94/changmoon/issues/8)) | border 를 Core Animation layer 기반 overlay 로 재작성 + focus effect 가 쓸 overlay 구조 | 큰 창(2500×1400 pt)이 focus 된 상태에서 idle footprint ≤ 25 MB, 모양·추종은 M1 과 같다 |
 | M4 ([#11](https://github.com/leokang94/changmoon/issues/11)) | multi-monitor: display 별 활성 workspace, `[[monitors]]` (workspace 할당 먼저, 앱 등록은 그다음), display UUID 매칭, `workspace.items[].display` 이전 | monitor 2대에서 각자 다른 workspace 가 활성이고, workspace hotkey 는 그 workspace 의 monitor 만 바꾼다 |
-| M5 ([#12](https://github.com/leokang94/changmoon/issues/12)) | settings GUI (GPUI Kit): Border / Focus effects / Workspaces / Monitors / Hotkeys 개별 메뉴, 앱→workspace·workspace→monitor drag & drop, preview, hotkey recorder + 충돌 경고 | 손으로 config.toml 을 고칠 일이 없다 |
-| M6 ([#13](https://github.com/leokang94/changmoon/issues/13)) | focus effects: overlay 프리셋 → 사용자 Metal shader. 창 내용 변형 효과는 보류 | 프리셋 선택만으로 focus 이동을 놓치지 않는다, idle footprint 영향 없음 |
+| M5 ([#12](https://github.com/leokang94/changmoon/issues/12)) | settings GUI (GPUI Kit): Border / Workspaces / Monitors / Hotkeys 개별 메뉴 (Focus effects 메뉴는 M6 에서 효과와 함께 추가), 앱→workspace·workspace→monitor drag & drop, preview, hotkey recorder + 충돌 경고 | 손으로 config.toml 을 고칠 일이 없다 |
+| M6 ([#13](https://github.com/leokang94/changmoon/issues/13)) | focus effects: overlay 프리셋 → 사용자 Metal shader, settings 에 Focus effects 메뉴. 창 내용 변형 효과는 보류 | 프리셋 선택만으로 focus 이동을 놓치지 않는다, idle footprint 영향 없음 |
 | M7 ([#14](https://github.com/leokang94/changmoon/issues/14)) | switcher (screenshot), 4-finger swipe, PiP, login item | FlashSpace 기능 중 쓰던 것 전부 |
 | cutover | dotfiles 에서 `borders`·FlashSpace 제거 (Brewfile, `bootstrap/steps/12-services.sh`, `.config/*`), changmoon 설치 경로 추가 | — |
 

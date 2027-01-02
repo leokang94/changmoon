@@ -8,10 +8,35 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+changmoon-config.workspace = true
 # GPUI Kit: 창·UI framework. default-members 에서 제외되어 있으므로
 # `cargo build -p changmoon-settings` 또는 scripts/bundle.sh 에서만 빌드된다.
-# component / assets / x11 / web-threads 는 이 앱에서 쓰지 않으므로 비활성화.
-gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre"] }
+# component(설정 화면·버튼·입력 등)와 assets(component 가 그리는 icon)를 쓴다.
+# x11 / web-threads 는 macOS 앱이라 쓰지 않는다.
+gpui-kit = { version = "1.2", default-features = false, features = ["gpui-pre", "component", "assets"] }
+
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSData",
+    "NSFileManager",
+    "NSString",
+    "NSURL",
+    "NSArray",
+    "NSDictionary",
+    "NSGeometry",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSWorkspace",
+    "NSRunningApplication",
+    "NSBitmapImageRep",
+    "NSImageRep",
+    "NSGraphicsContext",
+    "NSGraphics",
+    "NSImage",
+] }
 
 [lints]
 workspace = true
