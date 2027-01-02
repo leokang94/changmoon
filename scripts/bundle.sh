@@ -131,6 +131,7 @@ if [[ "$INSTALL" == true ]]; then
     rsync -a --delete "$APP/" "$INSTALL_DEST/"
 
     echo "→ 앱을 실행합니다..."
-    open "$INSTALL_DEST"
+    # --background: 설치 후 자동 실행이므로 Settings 창은 띄우지 않는다.
+    open "$INSTALL_DEST" --args --background
     echo "✓ 설치 및 실행 완료: ${INSTALL_DEST}"
 fi

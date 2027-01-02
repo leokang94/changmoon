@@ -177,47 +177,22 @@ define_class!(
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
 
-        /// Settings 앱을 연다.
-        /// Bundle 에서 실행 중이면 Helpers 경로를, 아니면 형제 바이너리를 사용한다.
+        /// Settings 앱을 연다 (Settings… 메뉴 액션).
         #[unsafe(method(openSettings:))]
         fn menu_open_settings(&self, _sender: *mut AnyObject) {
-            let bundle = NSBundle::mainBundle();
-            let bundle_path = bundle.bundlePath().to_string();
+            open_settings();
+        }
 
-            if std::path::Path::new(&bundle_path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-            {
-                // Bundle 실행 — Helpers 경로에서 Settings.app 을 연다.
-                let settings_path =
-                    format!("{bundle_path}/Contents/Helpers/Changmoon Settings.app");
-                let ns_path = NSString::from_str(&settings_path);
-                let url = NSURL::fileURLWithPath(&ns_path);
-                NSWorkspace::sharedWorkspace().openURL(&url);
-            } else {
-                // Bundle 밖 실행 (cargo run 등) — 형제 바이너리를 spawn 한다.
-                match std::env::current_exe() {
-                    Ok(exe) => {
-                        let sibling = exe.with_file_name("changmoon-settings");
-                        if sibling.exists() {
-                            if let Err(e) = std::process::Command::new(&sibling).spawn() {
-                                tracing::warn!(
-                                    path = %sibling.display(),
-                                    "changmoon-settings spawn 실패: {e}"
-                                );
-                            }
-                        } else {
-                            tracing::warn!(
-                                path = %sibling.display(),
-                                "changmoon-settings 를 찾을 수 없음"
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!("current_exe() 실패: {e}");
-                    }
-                }
-            }
+        /// 이미 실행 중인 앱을 Finder·Spotlight·Dock·`open` 으로 다시 열면 불린다.
+        /// menu bar 앱이라 보여 줄 창이 없으므로 Settings 를 연다.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn application_should_handle_reopen(
+            &self,
+            _sender: &NSApplication,
+            _has_visible_windows: bool,
+        ) -> bool {
+            open_settings();
+            false
         }
 
         /// 앱을 종료한다 (Quit 메뉴 액션).
@@ -264,7 +239,7 @@ define_class!(
     unsafe impl NSApplicationDelegate for DaemonDelegate {
         /// 앱이 시작되면 status item, FSEvents watcher, `BorderManager` 를 초기화한다.
         #[unsafe(method(applicationDidFinishLaunching:))]
-        fn application_did_finish_launching(&self, _notification: &NSNotification) {
+        fn application_did_finish_launching(&self, notification: &NSNotification) {
             let mtm = self.mtm();
 
             // Status item 과 메뉴를 생성한다.
@@ -297,6 +272,12 @@ define_class!(
             crate::workspace::start(&config);
             crate::hotkey::start(&config);
             crate::ipc::start();
+
+            // 사용자가 앱을 열어 시작했으면 Settings 를 연다.
+            // 자동 실행(설치 스크립트, login item)은 `--background` 를 넘겨 건너뛴다.
+            if is_default_launch(notification) && !std::env::args().any(|a| a == "--background") {
+                open_settings();
+            }
 
             // NSWorkspace 앱 실행·종료·활성화 알림 등록.
             // 주의: `objc2-foundation 0.3.2` 에는 `NSNotificationCenter` feature 가 없어
@@ -367,6 +348,55 @@ define_class!(
         }
     }
 );
+
+/// `applicationDidFinishLaunching:` 알림이 사용자의 일반적인 실행인지.
+///
+/// `NSApplicationLaunchIsDefaultLaunchKey` 는 파일·URL 을 열려고 실행됐거나 상태 복원 같은
+/// 비기본 실행이면 false 다. 값이 없으면 기본 실행으로 본다.
+fn is_default_launch(notification: &NSNotification) -> bool {
+    let Some(info) = notification.userInfo() else {
+        return true;
+    };
+    let key = NSString::from_str("NSApplicationLaunchIsDefaultLaunchKey");
+    // SAFETY: userInfo 는 NSDictionary, objectForKey: 는 NSDictionary 메서드.
+    let value: *mut AnyObject = unsafe { msg_send![&*info, objectForKey: &*key] };
+    if value.is_null() {
+        return true;
+    }
+    // SAFETY: 이 key 의 값은 NSNumber(BOOL) 이고 boolValue 는 NSNumber 메서드.
+    unsafe { msg_send![value, boolValue] }
+}
+
+/// Settings 앱을 연다.
+/// Bundle 에서 실행 중이면 Helpers 경로를, 아니면 형제 바이너리를 사용한다.
+fn open_settings() {
+    let bundle = NSBundle::mainBundle();
+    let bundle_path = bundle.bundlePath().to_string();
+
+    if std::path::Path::new(&bundle_path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        // Bundle 실행 — Helpers 경로에서 Settings.app 을 연다. 이미 떠 있으면 앞으로 가져온다.
+        let settings_path = format!("{bundle_path}/Contents/Helpers/Changmoon Settings.app");
+        let ns_path = NSString::from_str(&settings_path);
+        let url = NSURL::fileURLWithPath(&ns_path);
+        NSWorkspace::sharedWorkspace().openURL(&url);
+        return;
+    }
+    // Bundle 밖 실행 (cargo run 등) — 형제 바이너리를 spawn 한다.
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let sibling = exe.with_file_name("changmoon-settings");
+            if !sibling.exists() {
+                tracing::warn!(path = %sibling.display(), "changmoon-settings 를 찾을 수 없음");
+            } else if let Err(e) = std::process::Command::new(&sibling).spawn() {
+                tracing::warn!(path = %sibling.display(), "changmoon-settings spawn 실패: {e}");
+            }
+        }
+        Err(e) => tracing::warn!("current_exe() 실패: {e}"),
+    }
+}
 
 impl DaemonDelegate {
     /// 새 delegate 인스턴스를 생성한다.
