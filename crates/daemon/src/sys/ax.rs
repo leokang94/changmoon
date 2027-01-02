@@ -9,7 +9,10 @@
 
 use std::ffi::c_void;
 
-use super::skylight::{CFStringRef, CFTypeRef, CGWindowID, CgPoint, K_CF_STRING_ENCODING_UTF8};
+use super::skylight::{
+    CFStringRef, CFTypeRef, CGWindowID, CgPoint, CgRect, CgSize, K_CF_STRING_ENCODING_UTF8,
+    OwnedCf, cf_string_to_string,
+};
 
 // ── AX 타입 ──────────────────────────────────────────────────────────────────
 
@@ -21,6 +24,11 @@ pub type CFDictionaryRef = *mut c_void;
 pub type AXError = i32;
 
 pub const K_AX_ERROR_SUCCESS: AXError = 0;
+
+/// `AXValueType` (`AXValue.h`).
+type AXValueType = u32;
+const K_AX_VALUE_CG_POINT_TYPE: AXValueType = 1;
+const K_AX_VALUE_CG_SIZE_TYPE: AXValueType = 2;
 
 // ── ApplicationServices (Accessibility) extern ───────────────────────────────
 
@@ -47,6 +55,19 @@ unsafe extern "C" {
 
     /// AX window element → SkyLight `CGWindowID`. private API. yabai `extern.h`.
     pub fn _AXUIElementGetWindow(element: AXUIElementRef, out_wid: *mut CGWindowID) -> AXError;
+
+    /// element 의 attribute 를 쓴다. Apple SDK.
+    fn AXUIElementSetAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: CFTypeRef,
+    ) -> AXError;
+
+    /// `CGPoint`/`CGSize` 등을 `AXValue` 로 감싼다. +1 ref. Apple SDK.
+    fn AXValueCreate(the_type: AXValueType, value_ptr: *const c_void) -> CFTypeRef;
+
+    /// `AXValue` 에서 값을 꺼낸다. 타입이 맞지 않으면 false. Apple SDK.
+    fn AXValueGetValue(value: CFTypeRef, the_type: AXValueType, value_ptr: *mut c_void) -> bool;
 }
 
 // ── CoreFoundation (AXIsProcessTrustedWithOptions 용) ────────────────────────
@@ -305,4 +326,147 @@ unsafe fn ax_raise_window(pid: i32, target_wid: CGWindowID) {
     unsafe { CFRelease(windows_val) };
     // SAFETY: app_elem +1 ref.
     unsafe { CFRelease(app_elem) };
+}
+
+// ── 창 위치·크기 (monitor 배치용) ────────────────────────────────────────────
+
+/// element 의 attribute 를 +1 ref 로 복사한다. 실패하면 `None`.
+///
+/// # Safety
+/// `elem` 은 유효한 `AXUIElementRef`.
+unsafe fn copy_attr(elem: AXUIElementRef, name: &str) -> Option<OwnedCf> {
+    // SAFETY: name 은 Rust 문자열; 반환값은 +1 ref 이고 OwnedCf 가 해제한다.
+    let attr = unsafe { OwnedCf::new(new_cf_string(name)) }?;
+    let mut value: CFTypeRef = std::ptr::null_mut();
+    // SAFETY: elem 유효, attr non-null, value 는 출력 포인터.
+    let err = unsafe { AXUIElementCopyAttributeValue(elem, attr.as_ptr(), &raw mut value) };
+    if err != K_AX_ERROR_SUCCESS {
+        tracing::debug!(name, err, "AXUIElementCopyAttributeValue 실패");
+        return None;
+    }
+    // SAFETY: 성공 시 value 는 +1 ref.
+    unsafe { OwnedCf::new(value) }
+}
+
+/// element 의 attribute 에 값을 쓴다. 성공하면 true.
+///
+/// # Safety
+/// `elem` 은 유효한 `AXUIElementRef`, `value` 는 유효한 CF 객체.
+unsafe fn set_attr(elem: AXUIElementRef, name: &str, value: CFTypeRef) -> bool {
+    // SAFETY: name 은 Rust 문자열; 반환값은 +1 ref 이고 OwnedCf 가 해제한다.
+    let Some(attr) = (unsafe { OwnedCf::new(new_cf_string(name)) }) else {
+        return false;
+    };
+    // SAFETY: elem·value 유효, attr non-null.
+    let err = unsafe { AXUIElementSetAttributeValue(elem, attr.as_ptr(), value) };
+    if err != K_AX_ERROR_SUCCESS {
+        tracing::debug!(name, err, "AXUIElementSetAttributeValue 실패");
+    }
+    err == K_AX_ERROR_SUCCESS
+}
+
+/// `pid` 앱의 창(`AXWindows`) element 마다 `f` 를 부른다.
+///
+/// element 는 호출 동안만 유효하다 (배열이 소유).
+///
+/// # Safety
+/// 메인 스레드. AX trusted 상태에서 호출해야 한다.
+pub unsafe fn for_each_window(pid: i32, mut f: impl FnMut(AXUIElementRef)) {
+    // SAFETY: pid 는 실행 중인 프로세스; 반환값은 +1 ref 이고 OwnedCf 가 해제한다.
+    let Some(app) = (unsafe { OwnedCf::new(AXUIElementCreateApplication(pid)) }) else {
+        return;
+    };
+    // SAFETY: app 은 유효한 AX app element.
+    let Some(windows) = (unsafe { copy_attr(app.as_ptr(), "AXWindows") }) else {
+        return;
+    };
+    // SAFETY: windows 는 AXUIElementRef 의 CFArray.
+    let count = unsafe { CFArrayGetCount(windows.as_ptr()) };
+    for i in 0..count {
+        // SAFETY: i < count; 배열이 element 를 소유하므로 release 하지 않는다.
+        let elem = unsafe { CFArrayGetValueAtIndex(windows.as_ptr(), i) }.cast_mut();
+        if !elem.is_null() {
+            f(elem);
+        }
+    }
+}
+
+/// 창을 옮겨도 되는지: 표준 창이고, 최소화·전체 화면이 아니다.
+///
+/// # Safety
+/// `elem` 은 유효한 AX window element.
+pub unsafe fn window_is_movable(elem: AXUIElementRef) -> bool {
+    // SAFETY: elem 유효.
+    let subrole = unsafe { copy_attr(elem, "AXSubrole") }
+        // SAFETY: AXSubrole 값은 CFString.
+        .and_then(|s| unsafe { cf_string_to_string(s.as_ptr()) });
+    if subrole.as_deref() != Some("AXStandardWindow") {
+        return false;
+    }
+    // SAFETY: CoreFoundation 의 불변 전역 상수를 읽는다.
+    let cf_true = unsafe { kCFBooleanTrue };
+    for flag in ["AXMinimized", "AXFullScreen"] {
+        // SAFETY: elem 유효. 값은 CFBoolean 이고 kCFBooleanTrue 는 singleton 이라 포인터 비교로 충분하다.
+        if let Some(v) = unsafe { copy_attr(elem, flag) }
+            && std::ptr::eq(v.as_ptr().cast_const(), cf_true)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// 창의 frame (global top-left 좌표).
+///
+/// # Safety
+/// `elem` 은 유효한 AX window element.
+pub unsafe fn window_frame(elem: AXUIElementRef) -> Option<CgRect> {
+    let mut origin = CgPoint::default();
+    let mut size = CgSize::default();
+    // SAFETY: elem 유효.
+    let pos = unsafe { copy_attr(elem, "AXPosition") }?;
+    // SAFETY: elem 유효.
+    let sz = unsafe { copy_attr(elem, "AXSize") }?;
+    // SAFETY: pos·sz 는 AXValue; 출력 버퍼는 CGPoint/CGSize 와 같은 layout(repr(C)).
+    let ok = unsafe {
+        AXValueGetValue(
+            pos.as_ptr(),
+            K_AX_VALUE_CG_POINT_TYPE,
+            (&raw mut origin).cast(),
+        ) && AXValueGetValue(sz.as_ptr(), K_AX_VALUE_CG_SIZE_TYPE, (&raw mut size).cast())
+    };
+    ok.then_some(CgRect { origin, size })
+}
+
+/// 창의 위치·크기를 바꾼다.
+///
+/// 위치 → 크기 → 위치 순서로 쓴다. 앱이 이전 display 기준으로 크기를 잘라내는 경우가 있어서,
+/// 먼저 옮긴 뒤 크기를 바꾸고 마지막에 위치를 다시 맞춘다.
+///
+/// # Safety
+/// `elem` 은 유효한 AX window element. 메인 스레드.
+pub unsafe fn set_window_frame(elem: AXUIElementRef, frame: CgRect) -> bool {
+    // SAFETY: 입력은 repr(C) CGPoint/CGSize; 반환값은 +1 ref 이고 OwnedCf 가 해제한다.
+    let pos = unsafe {
+        OwnedCf::new(AXValueCreate(
+            K_AX_VALUE_CG_POINT_TYPE,
+            (&raw const frame.origin).cast(),
+        ))
+    };
+    // SAFETY: 위와 같음.
+    let size = unsafe {
+        OwnedCf::new(AXValueCreate(
+            K_AX_VALUE_CG_SIZE_TYPE,
+            (&raw const frame.size).cast(),
+        ))
+    };
+    let (Some(pos), Some(size)) = (pos, size) else {
+        return false;
+    };
+    // SAFETY: elem 유효, pos·size 는 AXValue.
+    unsafe {
+        set_attr(elem, "AXPosition", pos.as_ptr());
+        set_attr(elem, "AXSize", size.as_ptr());
+        set_attr(elem, "AXPosition", pos.as_ptr())
+    }
 }
