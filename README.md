@@ -6,7 +6,7 @@ macOS window·workspace manager in Rust: focused-window borders and app-group wo
 - `changmoon-settings` — on-demand settings app built with GPUI Kit
 - `~/.config/changmoon/config.toml` — the only contract between them; hand-editable
 
-Status: M0 — menu bar daemon, config schema/validation, app bundling. See [docs/design.md](docs/design.md).
+Status: M2 — focused-window border (SkyLight), workspaces with global hotkeys, directional focus, floating apps. Needs Accessibility permission to focus a specific window of a multi-window app. See [docs/design.md](docs/design.md).
 
 ## Build
 
@@ -16,7 +16,12 @@ scripts/bundle.sh --install     # release build → dist/Changmoon.app → ~/App
 scripts/measure-idle.sh         # idle RSS / footprint of the running daemon
 ```
 
-CLI: `changmoon config path | check | init [--from-flashspace]`. Daemon log: `~/Library/Logs/changmoon/changmoond.log` (`CHANGMOON_LOG=debug` for more).
+CLI:
+
+- `changmoon config path | check | init [--from-flashspace]`
+- `changmoon workspace activate <name>`, `changmoon focus left|down|up|right|next|prev`, `changmoon floating toggle`, `changmoon status`, `changmoon ping` (talk to the daemon over `$TMPDIR/changmoon.sock`)
+
+Daemon log: `~/Library/Logs/changmoon/changmoond.log` (`CHANGMOON_LOG=debug` for more).
 
 ## License
 

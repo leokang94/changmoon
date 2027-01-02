@@ -4,6 +4,7 @@
 
 mod color;
 mod diff;
+pub mod edit;
 pub mod flashspace;
 mod hotkey;
 mod schema;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub use color::{Color, ParseColorError};
 pub use diff::Change;
+pub use edit::set_floating_app;
 pub use hotkey::{Hotkey, Key, Modifiers, NamedKey, ParseHotkeyError};
 pub use schema::{Border, BorderStyle, Config, Focus, Workspace, WorkspaceItem};
 pub use validate::{Issue, Severity};
@@ -31,6 +33,13 @@ pub fn default_path() -> PathBuf {
     std::env::home_dir()
         .unwrap_or_else(|| PathBuf::from("/"))
         .join(".config/changmoon/config.toml")
+}
+
+/// 데몬이 열고 CLI 가 접속하는 unix domain socket 경로.
+///
+/// `$TMPDIR/changmoon.sock` (design.md 참조).
+pub fn socket_path() -> PathBuf {
+    std::env::temp_dir().join("changmoon.sock")
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +128,7 @@ activate_on_focus_change = true
 center_cursor_on_switch = true
 keep_unassigned_apps = true
 switcher = "opt+tab"
+floating_apps = []        # bundle id. 전환해도 숨기지 않고 focus 후보에 항상 포함
 
 [[workspace.items]]
 name = "Coding"

@@ -936,6 +936,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.27",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]
@@ -956,6 +957,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "thiserror 2.0.27",
  "tracing",
  "tracing-subscriber",
 ]

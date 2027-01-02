@@ -1,8 +1,14 @@
 //! changmoon CLI — config 관리 명령.
 
-use std::{fs, path::PathBuf, process};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader, Write as _},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    process,
+};
 
-use changmoon_config::{Config, default_path, flashspace};
+use changmoon_config::{Config, default_path, flashspace, socket_path};
 use clap::{Parser, Subcommand};
 
 /// changmoon config 파일 첫 줄 헤더 주석
@@ -24,6 +30,66 @@ enum Cmd {
         #[command(subcommand)]
         sub: ConfigCmd,
     },
+    /// workspace 관련 명령
+    Workspace {
+        #[command(subcommand)]
+        sub: WorkspaceCmd,
+    },
+    /// 활성 workspace 안에서 창 focus 이동
+    Focus {
+        /// 이동 방향 또는 next/prev
+        direction: FocusDirection,
+    },
+    /// floating 앱 관련 명령
+    Floating {
+        #[command(subcommand)]
+        sub: FloatingCmd,
+    },
+    /// 데몬 상태 조회
+    Status,
+    /// 데몬이 살아 있는지 확인
+    Ping,
+}
+
+#[derive(Debug, Subcommand)]
+enum WorkspaceCmd {
+    /// 이름이 일치하는 workspace 로 전환
+    ///
+    /// NAME 여러 단어를 공백으로 이으면 그 전체가 workspace 이름이 된다.
+    Activate {
+        /// workspace 이름 (여러 단어 허용)
+        #[arg(required = true)]
+        name: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, clap::ValueEnum)]
+enum FocusDirection {
+    Left,
+    Down,
+    Up,
+    Right,
+    Next,
+    Prev,
+}
+
+impl FocusDirection {
+    fn wire_str(&self) -> &'static str {
+        match self {
+            Self::Left => "focus left",
+            Self::Down => "focus down",
+            Self::Up => "focus up",
+            Self::Right => "focus right",
+            Self::Next => "focus next",
+            Self::Prev => "focus prev",
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum FloatingCmd {
+    /// frontmost 앱의 floating 여부를 뒤집는다
+    Toggle,
 }
 
 #[derive(Debug, Subcommand)]
@@ -73,7 +139,67 @@ fn main() {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Config { sub } => run_config(sub),
+        Cmd::Workspace { sub } => {
+            let WorkspaceCmd::Activate { name } = sub;
+            let joined = name.join(" ");
+            ipc_send(format!("workspace activate {joined}"));
+        }
+        Cmd::Focus { direction } => ipc_send(direction.wire_str()),
+        Cmd::Floating { sub } => {
+            let FloatingCmd::Toggle = sub;
+            ipc_send("floating toggle");
+        }
+        Cmd::Status => ipc_query("status"),
+        Cmd::Ping => ipc_query("ping"),
     }
+}
+
+// ── IPC 소켓 통신 ─────────────────────────────────────────────────────────────
+
+/// 요청을 보내고 응답 페이로드 줄들을 stdout 에 출력한다.
+/// ok → exit 0, error → stderr 에 출력 후 exit 1.
+fn ipc_send(request: impl AsRef<str>) {
+    let path = socket_path();
+    let mut stream = UnixStream::connect(&path).unwrap_or_else(|_| {
+        eprintln!("changmoond 가 실행 중이 아닙니다 ({})", path.display());
+        process::exit(2);
+    });
+
+    let req = format!("{}\n", request.as_ref());
+    if let Err(e) = stream.write_all(req.as_bytes()) {
+        eprintln!("IPC 전송 오류: {e}");
+        process::exit(2);
+    }
+
+    // 절반 쓰기를 닫아 서버가 EOF 를 감지하게 한다
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+
+    let reader = BufReader::new(&stream);
+    let mut lines = reader.lines();
+
+    // 첫 줄: "ok" or "error"
+    let status_line = lines.next().and_then(Result::ok).unwrap_or_default();
+
+    if status_line == "ok" {
+        // 나머지 페이로드 줄을 stdout 에 출력
+        for line in lines.map_while(Result::ok) {
+            println!("{line}");
+        }
+    } else {
+        // 나머지 줄은 오류 메시지
+        let msg: Vec<String> = lines.map_while(Result::ok).collect();
+        if msg.is_empty() {
+            eprintln!("{status_line}");
+        } else {
+            eprintln!("{}", msg.join("\n"));
+        }
+        process::exit(1);
+    }
+}
+
+/// `ipc_send` 와 같되 "status"/"ping" 처럼 별도 인자가 없는 쿼리용.
+fn ipc_query(request: &'static str) {
+    ipc_send(request);
 }
 
 fn run_config(cmd: ConfigCmd) {
@@ -294,5 +420,28 @@ mod tests {
         let loaded = Config::load_str(&config.to_toml_string()).unwrap();
         assert_eq!(loaded.warnings, []);
         assert_eq!(loaded.config, config);
+    }
+
+    // ── wire format 검증 ─────────────────────────────────────────────────────
+
+    #[test]
+    fn focus_direction_wire_strings() {
+        assert_eq!(FocusDirection::Left.wire_str(), "focus left");
+        assert_eq!(FocusDirection::Down.wire_str(), "focus down");
+        assert_eq!(FocusDirection::Up.wire_str(), "focus up");
+        assert_eq!(FocusDirection::Right.wire_str(), "focus right");
+        assert_eq!(FocusDirection::Next.wire_str(), "focus next");
+        assert_eq!(FocusDirection::Prev.wire_str(), "focus prev");
+    }
+
+    #[test]
+    fn workspace_activate_wire_format() {
+        // 여러 단어가 공백으로 이어지는지 확인
+        let words = ["My".to_owned(), "Work".to_owned(), "Space".to_owned()];
+        let joined = words.join(" ");
+        assert_eq!(
+            format!("workspace activate {joined}"),
+            "workspace activate My Work Space"
+        );
     }
 }
