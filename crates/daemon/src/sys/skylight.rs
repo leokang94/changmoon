@@ -34,6 +34,8 @@ pub type CFTypeRef = *mut c_void;
 pub type CFArrayRef = *mut c_void;
 /// CFString raw pointer.
 pub type CFStringRef = *mut c_void;
+/// CFUUID raw pointer.
+pub type CFUUIDRef = *mut c_void;
 /// CGContext raw pointer (SLWindowContextCreate 반환).
 pub type CGContextRef = *mut c_void;
 /// CGMutablePath raw pointer (mutable CGPath).
@@ -188,6 +190,8 @@ unsafe extern "C" {
     ) -> bool;
     /// kCFTypeArrayCallBacks: 표준 CF retain/release callbacks.
     static kCFTypeArrayCallBacks: c_void;
+    /// CFUUID 를 RFC 4122 UUID 문자열(CFString)로 변환한다. +1 ref; CFRelease 필요.
+    pub fn CFUUIDCreateString(alloc: *mut c_void, uuid: CFUUIDRef) -> CFStringRef;
 }
 /// UTF-8 인코딩 상수 (kCFStringEncodingUTF8 = 0x08000100).
 /// CF 헤더의 enum 값이므로 링커 심볼이 아님.
@@ -236,6 +240,8 @@ unsafe extern "C" {
     pub safe fn CGMainDisplayID() -> u32;
     /// 디스플레이의 bounds (CG 좌표, top-left origin, points). 프라이머리 화면 높이 계산에 사용.
     pub safe fn CGDisplayBounds(display_id: u32) -> CgRect;
+    /// 디스플레이 ID 에서 CFUUID 를 생성한다. +1 ref; CFRelease 필요.
+    pub fn CGDisplayCreateUUIDFromDisplayID(display_id: u32) -> CFUUIDRef;
 }
 
 // ── SkyLight extern ──────────────────────────────────────────────────────────

@@ -131,9 +131,10 @@ pub fn ordered_wids(
 
 /// 현재 active space 에서 focus 후보 창 목록을 수집한다.
 ///
-/// 후보: active workspace 앱 + floating 앱 소유 창 중 `is_suitable_window` 를 통과하고
+/// 후보: 모든 active workspace 앱 + floating 앱 소유 창 중 `is_suitable_window` 를 통과하고
 /// 숨겨지지 않은 앱의 창.
 ///
+/// `active_ws_indices`: 현재 활성인 workspace 인덱스 집합 (display 마다 하나씩).
 /// `pid_to_bundle`: 실행 중인 앱 PID → `bundle_id` 맵.
 /// `hidden_pids`: 현재 숨겨진 앱 PID 집합.
 ///
@@ -142,17 +143,17 @@ pub fn ordered_wids(
 pub unsafe fn collect_candidates(
     cid: Cid,
     config: &Workspace,
-    active_ws_idx: Option<usize>,
+    active_ws_indices: &HashSet<usize>,
     pid_to_bundle: &HashMap<i32, String>,
     hidden_pids: &HashSet<i32>,
 ) -> Vec<WindowInfo> {
     // 후보 bundle id 집합.
     let mut candidate_bundles: HashSet<&str> = HashSet::new();
-    if let Some(idx) = active_ws_idx
-        && let Some(ws) = config.items.get(idx)
-    {
-        for b in &ws.apps {
-            candidate_bundles.insert(b.as_str());
+    for &idx in active_ws_indices {
+        if let Some(ws) = config.items.get(idx) {
+            for b in &ws.apps {
+                candidate_bundles.insert(b.as_str());
+            }
         }
     }
     for b in &config.floating_apps {

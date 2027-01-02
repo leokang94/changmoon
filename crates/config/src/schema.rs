@@ -13,6 +13,8 @@ pub struct Config {
     pub border: Border,
     pub focus: Focus,
     pub workspace: Workspace,
+    /// 모니터 별 workspace 할당. 생략하면 모든 workspace 가 main display 에 배정된다.
+    pub monitors: Vec<Monitor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,8 +34,8 @@ impl Default for Border {
             enabled: true,
             style: BorderStyle::Round,
             width: 10.0,
-            active_color: Color::rgb(0xf0, 0x81, 0xcd),
-            inactive_color: Color::TRANSPARENT,
+            active_color: "#F081CD".parse().unwrap(),
+            inactive_color: "#00000000".parse().unwrap(),
         }
     }
 }
@@ -54,7 +56,6 @@ pub struct Focus {
     pub right: Hotkey,
     pub next_window: Hotkey,
     pub prev_window: Hotkey,
-    /// focus 이동 후 cursor 를 window 중앙으로 옮긴다
     pub center_cursor: bool,
     pub toggle_floating: Hotkey,
 }
@@ -112,13 +113,32 @@ pub struct WorkspaceItem {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<Hotkey>,
-    /// `NSScreen.localizedName`. 생략하면 main display.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display: Option<String>,
     /// 전환할 때 실행 중이 아닌 앱을 launch 한다
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_apps_on_activation: bool,
     /// bundle identifier 목록
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
+/// 하나의 물리 모니터 설정.
+///
+/// `uuid` 와 `name` 으로 연결된 display 를 식별한다. uuid 가 우선 매칭되고,
+/// 없으면 name 으로 fallback 한다. 연결 안 된 모니터에 속한 workspace 는 main display 로 간다.
+///
+/// `apps` (bundle id 목록)는 파싱·검증만 하며, 실제 배치는 M4 part 2 에서 구현한다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Monitor {
+    /// `NSScreen.localizedName`. display 레이블이자 uuid 불일치 시 fallback 매칭 기준.
+    pub name: String,
+    /// `CGDisplayCreateUUIDFromDisplayID` 문자열. 대소문자 무시 비교. 우선 매칭.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uuid: Option<String>,
+    /// 이 모니터에 할당할 workspace 이름 목록.
+    #[serde(default)]
+    pub workspaces: Vec<String>,
+    /// 이 모니터에 고정할 앱 bundle id 목록 (배치는 M4 part 2 예정).
     #[serde(default)]
     pub apps: Vec<String>,
 }

@@ -8,6 +8,7 @@
 //! - [`perform`]: hotkey/IPC 에서 받은 [`Action`] 을 실행한다.
 //! - [`on_app_activated`]: `activate_on_focus_change` + `last_focused` 추적.
 
+mod display;
 mod focus;
 mod switch;
 
@@ -24,6 +25,8 @@ use changmoon_config::Config;
 
 use crate::actions::Action;
 use crate::sys::skylight::{Cid, SLSMainConnectionID};
+
+use display::DisplayInfo;
 
 // ── 전역 상태 ──────────────────────────────────────────────────────────────
 
@@ -45,8 +48,12 @@ struct WorkspaceState {
     cid: Cid,
     config: Config,
     config_path: std::path::PathBuf,
-    /// 활성 workspace 인덱스 (config.workspace.items 기준). None = 아직 없음.
-    active_idx: Option<usize>,
+    /// display uuid → 활성 workspace 인덱스.
+    active: HashMap<String, usize>,
+    /// workspace 인덱스 → display uuid (`display::assign` 결과).
+    ws_display: Vec<String>,
+    /// 연결된 디스플레이 목록.
+    displays: Vec<DisplayInfo>,
     /// workspace 인덱스 → 마지막으로 focus 한 앱 bundle id.
     last_focused: HashMap<usize, String>,
     /// 현재 전환 진행 중 (`activate_on_focus_change` 루프 방지).
@@ -67,7 +74,9 @@ impl WorkspaceState {
             cid,
             config,
             config_path,
-            active_idx: None,
+            active: HashMap::new(),
+            ws_display: Vec::new(),
+            displays: Vec::new(),
             last_focused: HashMap::new(),
             switching: false,
             switch_done_at: None,
@@ -125,6 +134,38 @@ impl WorkspaceState {
             self.bundle_to_pid.insert(bid, pid);
         }
         tracing::debug!(count = self.pid_to_bundle.len(), "실행 중인 앱 맵 갱신");
+    }
+
+    /// 디스플레이 목록을 갱신하고 workspace 할당을 재계산한다.
+    ///
+    /// config 또는 화면 구성이 바뀔 때 호출한다. 이미 없어진 display 나
+    /// 재할당된 workspace 의 `active` 항목을 제거한다.
+    ///
+    /// # Safety
+    /// 메인 스레드.
+    unsafe fn refresh_displays_and_assign(&mut self) {
+        // SAFETY: 메인 스레드.
+        self.displays = unsafe { display::current_displays() };
+        self.ws_display = display::assign(
+            &self.config.workspace.items,
+            &self.config.monitors,
+            &self.displays,
+        );
+        tracing::debug!(
+            displays = self.displays.len(),
+            "디스플레이 목록·workspace 할당 갱신"
+        );
+
+        // active 에서 유효하지 않은 항목 제거:
+        // - 연결이 끊긴 display
+        // - workspace 가 해당 display 에 더 이상 할당되지 않은 경우
+        let valid_uuids: HashSet<&str> = self.displays.iter().map(|d| d.uuid.as_str()).collect();
+        self.active.retain(|uuid, &mut ws_idx| {
+            if !valid_uuids.contains(uuid.as_str()) {
+                return false;
+            }
+            self.ws_display.get(ws_idx).is_some_and(|d| d == uuid)
+        });
     }
 
     /// 숨겨진 앱 PID 집합을 반환한다.
@@ -197,6 +238,8 @@ impl WorkspaceState {
     ///
     /// # Safety
     /// 메인 스레드.
+    // switch_to 는 순서가 중요한 OS API 호출 시퀀스로, 의미 있는 분리가 어렵다.
+    #[allow(clippy::too_many_lines)]
     unsafe fn switch_to(&mut self, name: &str, skip_activation: bool) -> Result<String, String> {
         let idx = self
             .config
@@ -219,7 +262,16 @@ impl WorkspaceState {
                 )
             })?;
 
-        tracing::info!(name, skip_activation, "workspace 전환 시작");
+        // 대상 workspace 의 display.
+        let target_display = self.ws_display.get(idx).cloned().unwrap_or_else(|| {
+            self.displays
+                .iter()
+                .find(|d| d.is_main)
+                .map(|d| d.uuid.clone())
+                .unwrap_or_default()
+        });
+
+        tracing::info!(name, skip_activation, display = %target_display, "workspace 전환 시작");
 
         // 실행 중 앱 맵 최신화.
         // SAFETY: 메인 스레드.
@@ -232,6 +284,9 @@ impl WorkspaceState {
             &self.config.workspace,
             &running_bundles,
             &self.last_focused,
+            &target_display,
+            &self.ws_display,
+            &self.active,
         );
 
         tracing::debug!(
@@ -279,12 +334,12 @@ impl WorkspaceState {
             }
         }
 
-        // active workspace 갱신.
-        self.active_idx = Some(idx);
+        // active workspace 갱신 (해당 display 만).
+        self.active.insert(target_display.clone(), idx);
         self.switching = false;
         self.switch_done_at = Some(Instant::now());
 
-        // hiding 목록은 100ms 후 클리어 (delayed hide 완료 대기).
+        // hiding 목록은 300ms 후 클리어 (delayed hide 완료 대기).
         let _ = DispatchQueue::main().after(
             DispatchTime::try_from(Duration::from_millis(300)).unwrap_or(DispatchTime::FOREVER),
             || {
@@ -302,7 +357,7 @@ impl WorkspaceState {
             unsafe { self.launch_missing_apps(idx) };
         }
 
-        // center cursor on switch.
+        // center cursor on switch: 전환된 display 의 focus 창 위로 커서 이동.
         if self.config.workspace.center_cursor_on_switch
             && let Some(focus_bid) = &plan.focus_bundle
         {
@@ -357,6 +412,9 @@ impl WorkspaceState {
 
     /// 방향 focus 를 수행한다.
     ///
+    /// 모든 display 의 활성 workspace 앱 + floating 앱을 후보로 삼아
+    /// 모니터 경계를 넘는 방향 이동도 지원한다.
+    ///
     /// # Safety
     /// 메인 스레드.
     unsafe fn focus_direction(&mut self, dir: crate::actions::Direction) -> Result<String, String> {
@@ -367,12 +425,14 @@ impl WorkspaceState {
         };
         // SAFETY: 메인 스레드.
         let hidden_pids = unsafe { Self::hidden_pids() };
+        // 모든 display 의 활성 workspace 인덱스.
+        let active_indices: HashSet<usize> = self.active.values().copied().collect();
         // SAFETY: 메인 스레드; cid, pid_to_bundle 유효.
         let candidates = unsafe {
             focus::collect_candidates(
                 self.cid,
                 &self.config.workspace,
-                self.active_idx,
+                &active_indices,
                 &self.pid_to_bundle,
                 &hidden_pids,
             )
@@ -394,11 +454,32 @@ impl WorkspaceState {
 
     /// next/prev window 를 focus 한다.
     ///
+    /// 현재 focused 창이 속한 display 의 활성 workspace 를 기준으로 순환한다.
+    /// 해당 display 를 찾을 수 없으면 모든 활성 workspace 를 합쳐서 순환한다.
+    ///
     /// # Safety
     /// 메인 스레드.
     unsafe fn focus_cycle(&mut self, forward: bool) -> Result<String, String> {
         // SAFETY: 메인 스레드; cid 유효.
-        let current_wid = unsafe { focus::focused_window(self.cid) }.map_or(0, |(wid, _)| wid);
+        let focused = unsafe { focus::focused_window(self.cid) };
+        let current_wid = focused.map_or(0, |(wid, _)| wid);
+
+        // 현재 창이 있는 display 의 활성 workspace 인덱스.
+        let current_display_ws_idx: Option<usize> = focused
+            .and_then(|(_, frame)| {
+                let cx = frame.origin.x + frame.size.width / 2.0;
+                let cy = frame.origin.y + frame.size.height / 2.0;
+                display::display_for_point(&self.displays, cx, cy)
+            })
+            .and_then(|d| self.active.get(&d.uuid))
+            .copied();
+
+        let active_indices: HashSet<usize> = if let Some(idx) = current_display_ws_idx {
+            std::iter::once(idx).collect()
+        } else {
+            self.active.values().copied().collect()
+        };
+
         // SAFETY: 메인 스레드.
         let hidden_pids = unsafe { Self::hidden_pids() };
         // SAFETY: 메인 스레드; cid, pid_to_bundle 유효.
@@ -406,16 +487,28 @@ impl WorkspaceState {
             focus::collect_candidates(
                 self.cid,
                 &self.config.workspace,
-                self.active_idx,
+                &active_indices,
                 &self.pid_to_bundle,
                 &hidden_pids,
             )
         };
-        let ws_apps = self
-            .active_idx
-            .and_then(|i| self.config.workspace.items.get(i))
-            .map(|w| w.apps.clone())
-            .unwrap_or_default();
+
+        // 순환 순서: 현재 display 의 active workspace 앱 순서 → floating.
+        let ws_apps: Vec<String> = if let Some(idx) = current_display_ws_idx {
+            self.config
+                .workspace
+                .items
+                .get(idx)
+                .map(|w| w.apps.clone())
+                .unwrap_or_default()
+        } else {
+            active_indices
+                .iter()
+                .filter_map(|&i| self.config.workspace.items.get(i))
+                .flat_map(|ws| ws.apps.iter().cloned())
+                .collect()
+        };
+
         let ordered =
             focus::ordered_wids(&candidates, &ws_apps, &self.config.workspace.floating_apps);
         let Some(target_wid) = focus::cycle_target(&ordered, current_wid, forward) else {
@@ -498,6 +591,8 @@ pub fn start(config: &Config) {
     if let Some(st) = unsafe { get_state() } {
         // SAFETY: 메인 스레드.
         unsafe { st.refresh_running_apps() };
+        // SAFETY: 메인 스레드.
+        unsafe { st.refresh_displays_and_assign() };
     }
 
     // Accessibility 권한 확인·요청.
@@ -510,12 +605,24 @@ pub fn start(config: &Config) {
     }
 }
 
-/// `focus` 또는 `workspace` 섹션이 바뀐 config 로 reload 됐을 때.
+/// `focus` 또는 `workspace` 또는 `monitors` 섹션이 바뀐 config 로 reload 됐을 때.
 pub fn on_config_changed(config: &Config) {
     // SAFETY: 메인 스레드.
     if let Some(st) = unsafe { get_state() } {
         st.config = config.clone();
+        // SAFETY: 메인 스레드.
+        unsafe { st.refresh_displays_and_assign() };
         tracing::debug!("workspace config 갱신");
+    }
+}
+
+/// `NSApplicationDidChangeScreenParametersNotification`.
+pub fn on_screen_changed() {
+    // SAFETY: 메인 스레드.
+    if let Some(st) = unsafe { get_state() } {
+        // SAFETY: 메인 스레드.
+        unsafe { st.refresh_displays_and_assign() };
+        tracing::info!("화면 구성 변경 → 디스플레이·workspace 할당 갱신");
     }
 }
 
@@ -574,12 +681,13 @@ pub fn on_app_activated(app: &NSRunningApplication) {
         return;
     }
 
-    // last_focused 갱신: active workspace 에 속한 앱이면 기록.
-    if let Some(idx) = st.active_idx
-        && let Some(ws) = st.config.workspace.items.get(idx)
-        && ws.apps.iter().any(|a| a == &bid)
-    {
-        st.last_focused.insert(idx, bid.clone());
+    // last_focused 갱신: 모든 display 의 활성 workspace 에 속한 앱이면 기록.
+    for &ws_idx in st.active.values() {
+        if let Some(ws) = st.config.workspace.items.get(ws_idx)
+            && ws.apps.iter().any(|a| a == &bid)
+        {
+            st.last_focused.insert(ws_idx, bid.clone());
+        }
     }
 
     // activate_on_focus_change.
@@ -587,16 +695,26 @@ pub fn on_app_activated(app: &NSRunningApplication) {
         return;
     }
 
-    // 이 앱이 활성 workspace 가 아닌 다른 workspace 에 속하는지 확인.
-    let active_idx = st.active_idx;
+    // 이 앱이 이미 어떤 display 에서라도 활성인 workspace 에 속하면 아무것도 안 한다.
+    let in_active = st.active.values().any(|&ws_idx| {
+        st.config
+            .workspace
+            .items
+            .get(ws_idx)
+            .is_some_and(|ws| ws.apps.iter().any(|a| a == &bid))
+    });
+    if in_active {
+        return;
+    }
+
+    // 이 앱이 속한 첫 번째 workspace 로 전환한다 (items 순서).
     let target_name: Option<String> = st
         .config
         .workspace
         .items
         .iter()
-        .enumerate()
-        .find(|(i, ws)| Some(*i) != active_idx && ws.apps.iter().any(|a| a == &bid))
-        .map(|(_, ws)| ws.name.clone());
+        .find(|ws| ws.apps.iter().any(|a| a == &bid))
+        .map(|ws| ws.name.clone());
 
     if let Some(ws_name) = &target_name {
         tracing::info!(
@@ -643,6 +761,9 @@ pub fn perform(action: &Action) -> Result<String, String> {
 }
 
 /// `changmoon status` 응답. 사람이 읽는 여러 줄 텍스트.
+///
+/// 디스플레이별로 블록을 출력한다. 각 블록에는 display 이름·uuid,
+/// 활성 workspace, 할당된 workspace 목록이 포함된다.
 pub fn status() -> String {
     use std::fmt::Write as _;
     // SAFETY: 메인 스레드.
@@ -653,25 +774,59 @@ pub fn status() -> String {
     let trusted = crate::sys::ax::ax_is_trusted();
     let mut out = String::new();
 
-    // 활성 workspace.
-    match st.active_idx {
-        Some(i) => {
-            let ws = &st.config.workspace.items[i];
-            let _ = writeln!(out, "활성 workspace: {} ({}개 앱)", ws.name, ws.apps.len());
-            for b in &ws.apps {
-                let running = st.bundle_to_pid.contains_key(b.as_str());
-                let label = if running {
-                    "실행 중"
-                } else {
-                    "실행 안 됨"
-                };
-                let _ = writeln!(out, "  {b} ({label})");
+    // ── 디스플레이별 블록 ────────────────────────────────────────────────────
+    if st.displays.is_empty() {
+        out.push_str("디스플레이: (없음)\n");
+    } else {
+        for d in &st.displays {
+            let _ = writeln!(out, "디스플레이: {} ({})", d.name, d.uuid);
+            match st.active.get(&d.uuid) {
+                Some(&i) => {
+                    let ws = &st.config.workspace.items[i];
+                    let _ = writeln!(
+                        out,
+                        "  활성 workspace: {} ({}개 앱)",
+                        ws.name,
+                        ws.apps.len()
+                    );
+                    for b in &ws.apps {
+                        let running = st.bundle_to_pid.contains_key(b.as_str());
+                        let _ = writeln!(
+                            out,
+                            "    {b} ({})",
+                            if running {
+                                "실행 중"
+                            } else {
+                                "실행 안 됨"
+                            }
+                        );
+                    }
+                }
+                None => {
+                    let _ = writeln!(out, "  활성 workspace: -");
+                }
             }
+            // 이 display 에 할당된 workspace 목록.
+            let assigned: Vec<&str> = st
+                .ws_display
+                .iter()
+                .enumerate()
+                .filter(|(_, d_uuid)| *d_uuid == &d.uuid)
+                .filter_map(|(wi, _)| st.config.workspace.items.get(wi).map(|w| w.name.as_str()))
+                .collect();
+            let _ = writeln!(
+                out,
+                "  할당된 workspace: {}",
+                if assigned.is_empty() {
+                    "-".to_owned()
+                } else {
+                    assigned.join(", ")
+                }
+            );
         }
-        None => out.push_str("활성 workspace: 없음\n"),
     }
 
-    // floating 앱.
+    // ── floating 앱 ──────────────────────────────────────────────────────────
     if st.config.workspace.floating_apps.is_empty() {
         out.push_str("부동(Floating) 앱: 없음\n");
     } else {

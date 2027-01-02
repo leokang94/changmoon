@@ -140,7 +140,6 @@ mod tests {
                 name: "Coding".into(),
                 icon: None,
                 shortcut: Some("ctrl+shift+c".parse().unwrap()),
-                display: None,
                 open_apps_on_activation: false,
                 apps: vec![],
             });

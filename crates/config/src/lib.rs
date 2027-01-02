@@ -16,7 +16,7 @@ pub use color::{Color, ParseColorError};
 pub use diff::Change;
 pub use edit::set_floating_app;
 pub use hotkey::{Hotkey, Key, Modifiers, NamedKey, ParseHotkeyError};
-pub use schema::{Border, BorderStyle, Config, Focus, Workspace, WorkspaceItem};
+pub use schema::{Border, BorderStyle, Config, Focus, Monitor, Workspace, WorkspaceItem};
 pub use validate::{Issue, Severity};
 
 /// 이 환경변수가 있으면 [`default_path`] 대신 그 경로를 쓴다 (개발·테스트용).
@@ -104,7 +104,7 @@ impl Config {
 mod tests {
     use super::*;
 
-    /// docs/design.md 의 schema 초안 그대로
+    /// docs/design.md 의 schema 초안 그대로 (monitors 는 선택사항이므로 생략)
     const DESIGN_SAMPLE: &str = r##"
 [border]
 enabled = true
@@ -134,7 +134,6 @@ floating_apps = []        # bundle id. 전환해도 숨기지 않고 focus 후�
 name = "Coding"
 icon = "apple.terminal"   # SF Symbol
 shortcut = "ctrl+shift+c"
-display = "Built-in Retina Display"
 apps = ["com.mitchellh.ghostty"]
 "##;
 
@@ -147,7 +146,6 @@ apps = ["com.mitchellh.ghostty"]
             name: "Coding".into(),
             icon: Some("apple.terminal".into()),
             shortcut: Some("ctrl+shift+c".parse().unwrap()),
-            display: Some("Built-in Retina Display".into()),
             open_apps_on_activation: false,
             apps: vec!["com.mitchellh.ghostty".into()],
         });
