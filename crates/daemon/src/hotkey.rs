@@ -48,8 +48,8 @@ struct EventTypeSpec {
 const K_EVENT_CLASS_KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
 // kEventHotKeyPressed = 5
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
-// 'dobj' — kEventParamDirectObject
-const K_EVENT_PARAM_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"dobj");
+// '----' — kEventParamDirectObject (CarbonEvents.h; same value as AppleEvents' keyDirectObject)
+const K_EVENT_PARAM_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 // 'hkid' — typeEventHotKeyID
 const TYPE_EVENT_HOT_KEY_ID: u32 = u32::from_be_bytes(*b"hkid");
 // 'CHMN' — changmoon 고유 hotkey signature
