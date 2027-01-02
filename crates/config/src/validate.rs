@@ -23,11 +23,11 @@ pub enum Severity {
 
 impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let level = match self.severity {
+        let sev = match self.severity {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        write!(f, "{level}: {}: {}", self.path, self.message)
+        write!(f, "{sev} at {}: {}", self.path, self.message)
     }
 }
 
@@ -36,27 +36,25 @@ const MAX_BORDER_WIDTH: f64 = 64.0;
 
 impl Config {
     pub fn validate(&self) -> Vec<Issue> {
-        let mut issues = Vec::new();
-        let mut error = |path: String, message: String| {
-            issues.push(Issue {
-                severity: Severity::Error,
-                path,
-                message,
-            });
-        };
+        let mut issues: Vec<Issue> = Vec::new();
 
         let width = self.border.width;
         if !(width > 0.0 && width <= MAX_BORDER_WIDTH) {
-            error(
-                "border.width".into(),
-                format!("must be in (0, {MAX_BORDER_WIDTH}], got {width}"),
-            );
+            issues.push(Issue {
+                severity: Severity::Error,
+                path: "border.width".into(),
+                message: format!("must be in (0, {MAX_BORDER_WIDTH}], got {width}"),
+            });
         }
 
         let mut seen_hotkeys: HashMap<Hotkey, String> = HashMap::new();
         for (path, key) in self.hotkeys() {
             if let Some(first) = seen_hotkeys.get(&key) {
-                error(path, format!("{key} is already bound by {first}"));
+                issues.push(Issue {
+                    severity: Severity::Error,
+                    path,
+                    message: format!("{key} is already bound by {first}"),
+                });
             } else {
                 seen_hotkeys.insert(key, path);
             }
@@ -67,12 +65,17 @@ impl Config {
             let path = format!("workspace.items[{i}].name");
             let name = item.name.trim();
             if name.is_empty() {
-                error(path, "must not be empty".into());
-            } else if let Some(first) = seen_names.insert(name, i) {
-                error(
+                issues.push(Issue {
+                    severity: Severity::Error,
                     path,
-                    format!("{name:?} duplicates workspace.items[{first}]"),
-                );
+                    message: "must not be empty".into(),
+                });
+            } else if let Some(first) = seen_names.insert(name, i) {
+                issues.push(Issue {
+                    severity: Severity::Error,
+                    path,
+                    message: format!("{name:?} duplicates workspace.items[{first}]"),
+                });
             }
         }
 
@@ -96,7 +99,66 @@ impl Config {
             }
         }
 
+        // ── monitors 검증 ──────────────────────────────────────────────────
+        self.validate_monitors(&mut issues);
+
         issues
+    }
+
+    /// monitors 섹션 검증.
+    fn validate_monitors(&self, issues: &mut Vec<Issue>) {
+        let ws_name_set: std::collections::HashSet<&str> = self
+            .workspace
+            .items
+            .iter()
+            .map(|w| w.name.as_str())
+            .collect();
+
+        let mut seen_uuids: HashMap<&str, usize> = HashMap::new();
+        let mut ws_to_monitor: HashMap<&str, usize> = HashMap::new();
+        let mut monitor_app_to_monitor: HashMap<&str, usize> = HashMap::new();
+
+        for (mi, mon) in self.monitors.iter().enumerate() {
+            // uuid 중복 검사
+            if let Some(uuid) = &mon.uuid {
+                let u = uuid.as_str();
+                if let Some(first) = seen_uuids.insert(u, mi) {
+                    issues.push(Issue {
+                        severity: Severity::Error,
+                        path: format!("monitors[{mi}].uuid"),
+                        message: format!("{u:?} duplicates monitors[{first}].uuid"),
+                    });
+                }
+            }
+
+            // workspaces 검사: 존재 여부 + 중복 할당
+            for (wi, ws_name) in mon.workspaces.iter().enumerate() {
+                if !ws_name_set.contains(ws_name.as_str()) {
+                    issues.push(Issue {
+                        severity: Severity::Error,
+                        path: format!("monitors[{mi}].workspaces[{wi}]"),
+                        message: format!("{ws_name:?} 는 workspace.items 에 없음"),
+                    });
+                } else if let Some(first) = ws_to_monitor.insert(ws_name.as_str(), mi) {
+                    issues.push(Issue {
+                        severity: Severity::Error,
+                        path: format!("monitors[{mi}].workspaces[{wi}]"),
+                        message: format!("{ws_name:?} 는 이미 monitors[{first}] 에 할당됨"),
+                    });
+                }
+            }
+
+            // apps 중복 검사 (다른 monitor 와 겹치지 않아야 함)
+            for (ai, app) in mon.apps.iter().enumerate() {
+                if let Some(first) = monitor_app_to_monitor.insert(app.as_str(), mi) {
+                    issues.push(Issue {
+                        severity: Severity::Error,
+                        path: format!("monitors[{mi}].apps[{ai}]"),
+                        message: format!("{app} 는 이미 monitors[{first}].apps 에 있음"),
+                    });
+                }
+            }
+        }
     }
 
     /// 이 config 가 등록하는 모든 전역 hotkey 와 field 경로.
@@ -132,16 +194,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::WorkspaceItem;
+    use crate::{Monitor, WorkspaceItem};
 
     fn item(name: &str, shortcut: Option<&str>, apps: &[&str]) -> WorkspaceItem {
         WorkspaceItem {
             name: name.into(),
             icon: None,
             shortcut: shortcut.map(|s| s.parse().unwrap()),
-            display: None,
             open_apps_on_activation: false,
             apps: apps.iter().map(|&a| a.to_owned()).collect(),
+        }
+    }
+
+    fn mon(name: &str, uuid: Option<&str>, workspaces: &[&str], apps: &[&str]) -> Monitor {
+        Monitor {
+            name: name.into(),
+            uuid: uuid.map(str::to_owned),
+            workspaces: workspaces.iter().map(|&s| s.to_owned()).collect(),
+            apps: apps.iter().map(|&s| s.to_owned()).collect(),
         }
     }
 
@@ -215,5 +285,73 @@ mod tests {
             paths(&issues, Severity::Warning),
             ["workspace.items[1].apps", "workspace.items[2].apps[0]"]
         );
+    }
+
+    // ── monitors 검증 테스트 ──────────────────────────────────────────────────
+
+    #[test]
+    fn monitors_rejects_unknown_workspace_name() {
+        let mut c = Config::default();
+        c.workspace.items = vec![item("A", None, &["x"])];
+        c.monitors = vec![mon("Main", None, &["A", "Ghost"], &[])];
+        let issues = c.validate();
+        assert_eq!(
+            paths(&issues, Severity::Error),
+            ["monitors[0].workspaces[1]"]
+        );
+    }
+
+    #[test]
+    fn monitors_rejects_workspace_listed_in_two_monitors() {
+        let mut c = Config::default();
+        c.workspace.items = vec![item("A", None, &["x"])];
+        c.monitors = vec![
+            mon("Primary", None, &["A"], &[]),
+            mon("Secondary", None, &["A"], &[]),
+        ];
+        let issues = c.validate();
+        assert_eq!(
+            paths(&issues, Severity::Error),
+            ["monitors[1].workspaces[0]"]
+        );
+    }
+
+    #[test]
+    fn monitors_rejects_same_app_in_two_monitors() {
+        let c = Config {
+            monitors: vec![
+                mon("Primary", None, &[], &["com.example.app"]),
+                mon("Secondary", None, &[], &["com.example.app"]),
+            ],
+            ..Config::default()
+        };
+        let issues = c.validate();
+        assert_eq!(paths(&issues, Severity::Error), ["monitors[1].apps[0]"]);
+    }
+
+    #[test]
+    fn monitors_rejects_duplicate_uuid() {
+        let c = Config {
+            monitors: vec![
+                mon("Primary", Some("AABBCC"), &[], &[]),
+                mon("Secondary", Some("AABBCC"), &[], &[]),
+            ],
+            ..Config::default()
+        };
+        let issues = c.validate();
+        assert_eq!(paths(&issues, Severity::Error), ["monitors[1].uuid"]);
+    }
+
+    #[test]
+    fn monitors_valid_config_passes() {
+        let mut c = Config::default();
+        c.workspace.items = vec![item("A", None, &["x"]), item("B", None, &["y"])];
+        c.monitors = vec![
+            mon("Primary", Some("uuid-1"), &["A"], &["com.example.a"]),
+            mon("Secondary", Some("uuid-2"), &["B"], &["com.example.b"]),
+        ];
+        // 경고(workspace apps 없음 아님)만 남고 error 없어야 함
+        let issues = c.validate();
+        assert!(paths(&issues, Severity::Error).is_empty(), "{issues:?}");
     }
 }

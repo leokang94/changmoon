@@ -129,13 +129,13 @@ icon = "apple.terminal"   # SF Symbol
 shortcut = "ctrl+shift+c"
 apps = ["com.mitchellh.ghostty"]
 
-# (M4 예정) monitor 설정. 기본 전제는 workspace 를 monitor 에 할당하는 것이고, 앱 직접 등록은 선택이다.
-# 들어오면 workspace.items[].display 는 없어지고 여기로 옮긴다.
+# monitor 설정. workspace.items[].display 는 없어졌고 여기서 설정한다.
+# uuid 로 우선 매칭하고, 없으면 name 으로 fallback. 연결 안 된 monitor 의 workspace 는 main display 로 간다.
 [[monitors]]
-name = "Built-in Retina Display"   # NSScreen.localizedName. 표시용이자 uuid 가 안 맞을 때 fallback
-uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"   # 우선 매칭
+name = "Built-in Retina Display"   # NSScreen.localizedName. 표시용이자 uuid 불일치 시 fallback
+uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"   # CGDisplayCreateUUIDFromDisplayID 문자열
 workspaces = ["Coding"]
-apps = []                           # workspace 와 상관없이 이 monitor 에 둘 앱 (bundle id)
+apps = []                           # 이 monitor 에 고정할 앱 bundle id (배치는 M4 part 2 예정)
 
 # (M6 예정)
 [focus_effect]

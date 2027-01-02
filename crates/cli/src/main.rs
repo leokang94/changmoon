@@ -266,13 +266,15 @@ fn flashspace_default_path() -> PathBuf {
 /// init 에 쓸 [`Config`] 를 조립한다.
 ///
 /// `fs_input` 이 `Some((json, profile))` 이면 FlashSpace profile 에서
-/// workspace 항목을 가져와 `workspace.items` 에 넣는다.
+/// workspace 항목을 가져와 `workspace.items` + `monitors` 에 넣는다.
 pub fn build_init_config(
     fs_input: Option<(&str, Option<&str>)>,
 ) -> Result<Config, flashspace::ImportError> {
     let mut config = Config::default();
     if let Some((json, profile)) = fs_input {
-        config.workspace.items = flashspace::import_profiles(json, profile)?;
+        let result = flashspace::import_profiles(json, profile)?;
+        config.workspace.items = result.items;
+        config.monitors = result.monitors;
     }
     Ok(config)
 }
@@ -391,8 +393,11 @@ mod tests {
         let first = &config.workspace.items[0];
         assert_eq!(first.name, "Coding");
         assert_eq!(first.icon.as_deref(), Some("apple.terminal"));
-        assert_eq!(first.display.as_deref(), Some("Built-in Retina Display"));
         assert_eq!(first.apps, ["com.mitchellh.ghostty"]);
+        // FlashSpace 의 display 이름은 monitors 로 옮겨진다.
+        assert_eq!(config.monitors.len(), 1);
+        assert_eq!(config.monitors[0].name, "Built-in Retina Display");
+        assert_eq!(config.monitors[0].workspaces, ["Coding"]);
     }
 
     #[test]

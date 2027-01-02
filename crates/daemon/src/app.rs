@@ -108,7 +108,7 @@ pub fn reload_and_apply(state: &Mutex<AppState>) {
     if new.border != old.border {
         tracker::on_config_changed(&new.border);
     }
-    if new.focus != old.focus || new.workspace != old.workspace {
+    if new.focus != old.focus || new.workspace != old.workspace || new.monitors != old.monitors {
         crate::hotkey::on_config_changed(&new);
         crate::workspace::on_config_changed(&new);
     }
@@ -251,6 +251,12 @@ define_class!(
                 crate::workspace::on_app_terminated(&app);
             }
         }
+
+        /// `NSApplicationDidChangeScreenParametersNotification` 핸들러.
+        #[unsafe(method(screenParametersChanged:))]
+        fn screen_parameters_changed(&self, _notification: &NSNotification) {
+            crate::workspace::on_screen_changed();
+        }
     }
 
     // ── NSApplicationDelegate ────────────────────────────────────────────────
@@ -324,6 +330,26 @@ define_class!(
                             object: std::ptr::null::<AnyObject>()
                         ];
                     }
+                }
+            }
+
+            // NSApplicationDidChangeScreenParametersNotification → defaultCenter.
+            // NSWorkspace.notificationCenter 가 아니라 [NSNotificationCenter defaultCenter] 에
+            // 포스팅되므로 별도 등록한다.
+            // SAFETY: defaultCenter 는 thread-safe; addObserver:selector:name:object: 는 safe.
+            unsafe {
+                let dc: *mut AnyObject =
+                    msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
+                if !dc.is_null() {
+                    let name =
+                        NSString::from_str("NSApplicationDidChangeScreenParametersNotification");
+                    let _: () = msg_send![
+                        &*dc,
+                        addObserver: self.as_ref() as &NSObject,
+                        selector: sel!(screenParametersChanged:),
+                        name: &*name,
+                        object: std::ptr::null::<AnyObject>()
+                    ];
                 }
             }
 
