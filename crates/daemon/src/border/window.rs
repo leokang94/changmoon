@@ -1,57 +1,222 @@
-//! 하나의 SkyLight overlay 창을 표현하는 RAII 타입.
+//! focused window border: [`OverlayWindow`] + `CAShapeLayer`.
 //!
-//! # 출처
-//! yabai v5.0.0 `src/border.c` (MIT, koekeishiya) 의 create/resize/move/order
-//! 패턴을 Rust 로 재구현.  코드를 복사하지 않고 prose 설명 + extern.h 선언을 참고.
-// SkyLight 창 RAII — 모든 unsafe 는 C API 호출.
-#![allow(clippy::undocumented_unsafe_blocks)]
-#![allow(clippy::doc_markdown)]
-#![allow(
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation
-)]
-#![allow(clippy::ptr_as_ptr, clippy::ref_as_ptr)]
+//! - stroke: target edge 위의 rounded rect 를 `width` 로 stroke 한다.
+//! - mask: 바깥 rect ∪ rounded rect 를 even-odd 로 채운 layer 를 mask 로 써서 stroke 의
+//!   안쪽 절반을 지운다. 그래서 창 밖으로 `width / 2` 만 보이고, 반투명 창 안쪽엔 아무것도 그리지 않는다.
+//! - 이동(806)은 `SLSMoveWindow`, 크기 변경(807)은 frame + path 갱신.
+//!
+//! layer 트리는 `WindowServer` 가 그리므로 daemon footprint 가 target 크기와 무관하다
+//! (M3 측정: 1740×1115 pt @2x 에서 `CGContext` 단일 창 58 MB → 11 MB).
+//!
+//! 출처: move/order/space 처리는 yabai (MIT) 의 패턴을 Rust 로 다시 구현했다.
 
-use std::ffi::c_void;
 use std::ptr::null_mut;
 
 use changmoon_config::Color;
+use objc2::rc::Retained;
+use objc2::runtime::AnyClass;
+use objc2::{MainThreadMarker, msg_send};
+use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
+use objc2_quartz_core::{CALayer, CAShapeLayer};
 
 use crate::border::geometry::{
     border_frame, border_local_size, clamp_radius, color_to_cg, stroke_rect_local,
 };
-use crate::sys::skylight as sl;
+use crate::border::overlay::OverlayWindow;
 use crate::sys::skylight::{
-    CGContextRef, CGWindowID, CgPoint, CgRect, Cid, OwnedCf, TAG_FLOATING, TAG_IGNORE_EVENTS,
-    TAG_NO_SHADOW, TAG_STICKY, TAG_YABAI_BORDER, cf_array_from_wids, disable_shadow,
-    read_corner_radius,
+    self as sl, CGColorRef, CGMutablePathRef, CGPathRef, CGWindowID, CgPoint, CgRect, Cid, OwnedCf,
+    cf_array_from_wids, read_corner_radius,
 };
 
-/// macOS 26 이전 fallback corner radius (points).
+/// `SLSWindowIteratorGetCornerRadii` 가 없을 때(macOS 26 이전) 쓰는 corner radius (points).
 const FALLBACK_RADIUS: f64 = 10.0;
 
-/// 단일 border overlay 창.
+// ── CoreGraphics 헬퍼 ─────────────────────────────────────────────────────────
+
+/// +1 `CGColorRef`. drop 시 해제한다.
+struct OwnedColor(CGColorRef);
+
+impl OwnedColor {
+    fn rgba((r, g, b, a): (f64, f64, f64, f64)) -> Self {
+        let components = [r, g, b, a];
+        // SAFETY: CoreGraphics color 함수는 thread-safe 하고, 반환된 color space·color 는 +1 이다.
+        // color space 는 color 생성 직후 해제하고, color 는 `Drop` 에서 해제한다.
+        unsafe {
+            let cs = sl::CGColorSpaceCreateDeviceRGB();
+            let color = sl::CGColorCreate(cs, components.as_ptr());
+            sl::CGColorSpaceRelease(cs);
+            Self(color)
+        }
+    }
+}
+
+impl Drop for OwnedColor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `rgba` 에서 얻은 +1 color.
+            unsafe { sl::CGColorRelease(self.0) };
+        }
+    }
+}
+
+/// +1 `CGPathRef`. drop 시 해제한다.
+struct OwnedPath(CGPathRef);
+
+impl OwnedPath {
+    /// rounded rect stroke 경로.
+    fn rounded_rect(rect: CgRect, rx: f64, ry: f64) -> Self {
+        // SAFETY: `CGPathCreateWithRoundedRect` 는 thread-safe, +1 path(또는 null) 를 돌려준다.
+        Self(unsafe { sl::CGPathCreateWithRoundedRect(rect, rx, ry, null_mut()) })
+    }
+
+    /// even-odd mask 경로: `outer` rect + `inner` rounded rect.
+    fn even_odd_mask(outer: CgRect, inner: CgRect, rx: f64, ry: f64) -> Self {
+        let inner_path = Self::rounded_rect(inner, rx, ry);
+        // SAFETY: `CGPathCreateMutable` 은 +1 mutable path 를 돌려주고, 이후 add 호출은 그 path 에만 쓴다.
+        // `inner_path` 는 null 검사 후에만 넘긴다.
+        let path: CGMutablePathRef = unsafe {
+            let path = sl::CGPathCreateMutable();
+            sl::CGPathAddRect(path, null_mut(), outer);
+            if !inner_path.0.is_null() {
+                sl::CGPathAddPath(path, null_mut(), inner_path.0);
+            }
+            path
+        };
+        Self(path)
+    }
+}
+
+impl Drop for OwnedPath {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: 생성자에서 얻은 +1 path.
+            unsafe { sl::CGPathRelease(self.0) };
+        }
+    }
+}
+
+/// target 창의 corner radius 를 SkyLight iterator 로 읽는다.
+fn query_corner_radius(cid: Cid, target_wid: CGWindowID) -> f64 {
+    // SAFETY: SkyLight query/iterator 는 +1 CF 객체(또는 null) 를 돌려주고 `OwnedCf` 가 해제한다.
+    // iterator 값은 `Advance` 가 true 를 돌려준 뒤에만 읽는다.
+    unsafe {
+        let Some(arr) = OwnedCf::new(cf_array_from_wids(&[target_wid])) else {
+            return FALLBACK_RADIUS;
+        };
+        let query = sl::SLSWindowQueryWindows(cid, arr.as_ptr(), 0);
+        let Some(_query) = OwnedCf::new(query) else {
+            return FALLBACK_RADIUS;
+        };
+        let it = sl::SLSWindowQueryResultCopyWindows(query);
+        let Some(_it) = OwnedCf::new(it) else {
+            return FALLBACK_RADIUS;
+        };
+        if !sl::SLSWindowIteratorAdvance(it) {
+            return FALLBACK_RADIUS;
+        }
+        read_corner_radius(it, FALLBACK_RADIUS)
+    }
+}
+
+/// `CATransaction` 을 암묵적 애니메이션 없이 감싼다.
+fn without_implicit_animation(f: impl FnOnce()) {
+    let cat = AnyClass::get(c"CATransaction").expect("QuartzCore 의 CATransaction class");
+    // SAFETY: `begin`/`setDisableActions:`/`commit` 은 타입이 맞는 CATransaction class method 이고,
+    // begin·commit 을 짝지어 호출한다.
+    unsafe {
+        let _: () = msg_send![cat, begin];
+        let _: () = msg_send![cat, setDisableActions: true];
+    }
+    f();
+    // SAFETY: 위의 begin 과 짝.
+    unsafe {
+        let _: () = msg_send![cat, commit];
+    }
+}
+
+// ── CA layer 구성 ─────────────────────────────────────────────────────────────
+
+/// border 의 layer 두 개. `shape` 가 root 에 붙고 `mask` 는 그 mask 다.
+#[derive(Debug)]
+struct BorderLayers {
+    shape: Retained<CAShapeLayer>,
+    mask: Retained<CAShapeLayer>,
+}
+
+impl BorderLayers {
+    /// layer 를 만들어 `root` 에 붙인다.
+    fn attach(root: &CALayer) -> Self {
+        let shape = CAShapeLayer::new();
+        let mask = CAShapeLayer::new();
+        let white = OwnedColor::rgba((1.0, 1.0, 1.0, 1.0));
+        let clear = OwnedColor::rgba((0.0, 0.0, 0.0, 0.0));
+        // SAFETY: 타입이 맞는 CAShapeLayer/CALayer setter 다. `kCAFillRuleEvenOdd` 의 값은 "even-odd".
+        // CGColor 는 layer 가 retain 하므로 이 함수가 끝나며 해제해도 된다.
+        unsafe {
+            let _: () = msg_send![&mask, setFillRule: ns_string!("even-odd")];
+            let _: () = msg_send![&mask, setFillColor: white.0];
+            let _: () = msg_send![&shape, setFillColor: clear.0];
+            let _: () = msg_send![&shape, setMask: &*mask];
+            let _: () = msg_send![root, addSublayer: &*shape];
+        }
+        Self { shape, mask }
+    }
+
+    /// target 크기·width·radius 로 경로를 다시 만든다.
+    fn set_geometry(&self, target_frame: CgRect, width: f64, radius: f64) {
+        let size = border_local_size(target_frame, width);
+        let stroke_rect = stroke_rect_local(target_frame, width);
+        let (rx, ry) = clamp_radius(radius, stroke_rect);
+        let full = CgRect {
+            origin: CgPoint { x: 0.0, y: 0.0 },
+            size,
+        };
+        let layer_frame = NSRect {
+            origin: NSPoint { x: 0.0, y: 0.0 },
+            size: NSSize {
+                width: size.width,
+                height: size.height,
+            },
+        };
+        let stroke = OwnedPath::rounded_rect(stroke_rect, rx, ry);
+        let mask = OwnedPath::even_odd_mask(full, stroke_rect, rx, ry);
+        // SAFETY: 타입이 맞는 setter 다. layer 가 CGPath 를 copy/retain 하므로 이후 해제해도 된다.
+        unsafe {
+            let _: () = msg_send![&self.mask, setFrame: layer_frame];
+            let _: () = msg_send![&self.mask, setPath: mask.0];
+            let _: () = msg_send![&self.shape, setFrame: layer_frame];
+            let _: () = msg_send![&self.shape, setPath: stroke.0];
+            let _: () = msg_send![&self.shape, setLineWidth: width];
+        }
+    }
+
+    fn set_color(&self, color: Color) {
+        let cg = OwnedColor::rgba(color_to_cg(color));
+        // SAFETY: 타입이 맞는 setter, layer 가 CGColor 를 retain 한다.
+        unsafe {
+            let _: () = msg_send![&self.shape, setStrokeColor: cg.0];
+        }
+    }
+}
+
+// ── BorderWindow ──────────────────────────────────────────────────────────────
+
+/// focused(또는 inactive) window 하나의 border.
 ///
-/// 메인 스레드 전용 (`!Send`). Drop 시 SkyLight 창을 해제한다.
+/// 메인 스레드 전용. `pub unsafe fn` 의 safety 조건은 모두 "메인 스레드에서 호출" 이다.
 #[derive(Debug)]
 pub struct BorderWindow {
-    cid: Cid,
-    wid: CGWindowID,
-    ctx: CGContextRef,
+    overlay: OverlayWindow,
+    layers: BorderLayers,
     target_wid: CGWindowID,
-    target_frame: CgRect,
     ordered_in: bool,
     width: f64,
     color: Color,
+    corner_radius: f64,
 }
 
 impl BorderWindow {
-    /// 새 border 창을 만든다.
-    ///
-    /// - target 의 frame / level 을 읽어 초기 배치
-    /// - FLOATING + IGNORE_EVENTS tag, shadow 없음, non-opaque, resolution 2.0
-    /// - 초기에는 ordered out 상태로 생성; `show()` 로 표시
+    /// 새 border 를 만든다. 처음엔 ordered out 상태이고 [`Self::show`] 로 표시한다.
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
@@ -63,149 +228,90 @@ impl BorderWindow {
         width: f64,
         color: Color,
     ) -> Option<Self> {
-        // 1. 빈 region 으로 창 생성 (yabai v5 패턴).
-        let null_rect = CgRect::NULL;
-        let mut region: *mut c_void = null_mut();
-        // SAFETY: null_rect 는 valid CGRect; region 은 출력 포인터.
-        if unsafe { sl::CGSNewRegionWithRect(&raw const null_rect, &raw mut region) } != 0 {
-            tracing::warn!(target_wid, "CGSNewRegionWithRect 실패");
+        // SAFETY: 호출자가 메인 스레드를 보장한다.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let corner_radius = query_corner_radius(cid, target_wid);
+        let Some(mut overlay) = OverlayWindow::new(mtm, cid, border_frame(target_frame, width))
+        else {
+            tracing::warn!(target_wid, "BorderWindow: OverlayWindow 생성 실패");
             return None;
-        }
-        let region_owned = unsafe { OwnedCf::new(region) }?;
+        };
+        overlay.set_level(target_level);
 
-        let mut wid: CGWindowID = 0;
-        // SAFETY: cid 유효, region 은 OwnedCf 를 통해 살아있음.
-        let err =
-            unsafe { sl::SLSNewWindow(cid, 2, 0.0, 0.0, region_owned.as_ptr(), &raw mut wid) };
-        if err != 0 || wid == 0 {
-            tracing::warn!(target_wid, err, "SLSNewWindow 실패");
-            return None;
-        }
-        tracing::debug!(wid, target_wid, "border 창 생성");
+        let root = overlay.root_layer();
+        let mut layers = None;
+        without_implicit_animation(|| {
+            let l = BorderLayers::attach(&root);
+            l.set_geometry(target_frame, width, corner_radius);
+            l.set_color(color);
+            layers = Some(l);
+        });
+        let layers = layers.expect("without_implicit_animation 은 closure 를 한 번 실행한다");
 
-        // 2. Tag 설정: FLOATING + IGNORE_EVENTS + NO_SHADOW + YABAI_BORDER.
-        let tags_set = TAG_FLOATING | TAG_IGNORE_EVENTS | TAG_NO_SHADOW | TAG_YABAI_BORDER;
-        // SAFETY: wid 는 방금 생성된 유효한 창.
-        unsafe { sl::SLSSetWindowTags(cid, wid, &raw const tags_set, 64) };
-
-        // 3. 그림자 없애기.
-        // SAFETY: cid, wid 유효.
-        unsafe { disable_shadow(wid) };
-
-        // 4. Resolution 2.0 (Retina).
-        // SAFETY: wid 유효.
-        unsafe { sl::SLSSetWindowResolution(cid, wid, 2.0) };
-
-        // 5. Non-opaque (투명도 활성화).
-        // SAFETY: wid 유효.
-        unsafe { sl::SLSSetWindowOpacity(cid, wid, false) };
-
-        // 6. Level = target level.
-        // SAFETY: wid 유효.
-        unsafe { sl::SLSSetWindowLevel(cid, wid, target_level) };
-
-        // 7. CGContext 획득.
-        // SAFETY: wid 유효, options=null 허용.
-        let ctx = unsafe { sl::SLWindowContextCreate(cid, wid, null_mut()) };
-        if ctx.is_null() {
-            tracing::warn!(wid, "SLWindowContextCreate 실패");
-            // SAFETY: wid 유효.
-            unsafe { sl::SLSReleaseWindow(cid, wid) };
-            return None;
-        }
-
-        let mut bw = Self {
-            cid,
-            wid,
-            ctx,
+        tracing::debug!(wid = overlay.wid(), target_wid, "BorderWindow 생성");
+        Some(Self {
+            overlay,
+            layers,
             target_wid,
-            target_frame,
             ordered_in: false,
             width,
             color,
-        };
-
-        // 8. 초기 shape + draw.
-        unsafe { bw.reshape_and_draw(false) };
-
-        Some(bw)
+            corner_radius,
+        })
     }
 
-    /// border 창 ID.
-    #[allow(dead_code)]
-    pub fn wid(&self) -> CGWindowID {
-        self.wid
-    }
-
-    /// 색상을 변경하고 다시 그린다.
+    /// 색상을 바꾼다.
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
     pub unsafe fn set_color_and_redraw(&mut self, color: Color) {
         self.color = color;
-        if self.ordered_in {
-            unsafe { self.redraw_only() };
-        }
+        without_implicit_animation(|| self.layers.set_color(color));
     }
 
-    /// target 이 이동했을 때 border 창을 같이 이동한다 (redraw 없음, yabai v5 806 패턴).
+    /// target 이 이동했을 때 border 를 같이 옮긴다 (다시 그리지 않음).
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
     pub unsafe fn update_position(&mut self, target_frame: CgRect) {
-        self.target_frame = target_frame;
-        if !self.ordered_in {
-            return;
+        if self.ordered_in {
+            self.overlay
+                .move_to(border_frame(target_frame, self.width).origin);
         }
-        let bf = border_frame(target_frame, self.width);
-        // SAFETY: cid, wid 유효; origin 은 stack.
-        unsafe { sl::SLSMoveWindow(self.cid, self.wid, &raw const bf.origin) };
     }
 
-    /// target 크기가 변했을 때 창 shape 를 재설정하고 다시 그린다.
+    /// target 크기가 바뀌었을 때 frame 과 경로를 갱신한다.
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
     pub unsafe fn reshape_and_redraw_for_target(&mut self, target_frame: CgRect) {
-        self.target_frame = target_frame;
-        unsafe { self.reshape_and_draw(self.ordered_in) };
+        self.corner_radius = query_corner_radius(self.overlay.cid(), self.target_wid);
+        self.apply_frame(target_frame);
     }
 
-    /// target 에 맞춰 창을 화면에 표시한다.
-    ///
-    /// space 를 target 과 맞추고, target level 을 복사하고, target 바로 아래 ordering.
+    /// target 과 같은 space 로 옮기고, target level 로 target 바로 아래에 표시한다.
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
     pub unsafe fn show(&mut self, target_wid: CGWindowID, target_level: i32) {
         self.target_wid = target_wid;
-
-        // Level 갱신.
-        // SAFETY: cid, wid 유효.
-        unsafe { sl::SLSSetWindowLevel(self.cid, self.wid, target_level) };
-
-        // Space 보정.
-        unsafe { self.ensure_same_space() };
-
-        // target 바로 아래 ordering.
-        // SAFETY: cid, wid, target_wid 유효.
-        unsafe { sl::SLSOrderWindow(self.cid, self.wid, -1, self.target_wid) };
+        self.overlay.follow_target_space(target_wid);
+        self.overlay.order_below_target(target_wid, target_level);
         self.ordered_in = true;
     }
 
-    /// border 창을 화면에서 숨긴다 (ordered out).
+    /// 화면에서 내린다 (ordered out).
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
     pub unsafe fn hide(&mut self) {
         if self.ordered_in {
-            // SAFETY: cid, wid 유효; rel_wid=0 = out.
-            unsafe { sl::SLSOrderWindow(self.cid, self.wid, 0, 0) };
+            self.overlay.hide();
             self.ordered_in = false;
         }
     }
 
-    /// target 이 바뀌었을 때 (focus change) border 를 새 target 에 맞게 갱신.
+    /// focus 가 다른 창으로 옮겨 갔을 때 border 를 새 target 에 맞춘다.
     ///
     /// # Safety
     /// 메인 스레드에서 호출해야 한다.
@@ -217,235 +323,22 @@ impl BorderWindow {
         color: Color,
     ) {
         self.target_wid = new_target_wid;
-        self.target_frame = new_target_frame;
         self.color = color;
-
-        unsafe { sl::SLSSetWindowLevel(self.cid, self.wid, new_target_level) };
-        // ordered_in 상태를 넘겨 불필요한 disable/reenable update 를 피함.
-        let was_in = self.ordered_in;
-        unsafe { self.reshape_and_draw(was_in) };
-        // border 가 숨겨진 상태였으면 새 target 아래 표시.
-        if !was_in {
-            unsafe { self.show(new_target_wid, new_target_level) };
-        }
+        self.corner_radius = query_corner_radius(self.overlay.cid(), new_target_wid);
+        self.overlay.set_level(new_target_level);
+        self.apply_frame(new_target_frame);
+        without_implicit_animation(|| self.layers.set_color(color));
+        // SAFETY: 이 함수의 호출자가 메인 스레드를 보장한다.
+        unsafe { self.show(new_target_wid, new_target_level) };
     }
 
-    // ── 내부 메서드 ───────────────────────────────────────────────────────────
-
-    /// shape 재설정 + 그리기. ordered_in 이 true 면 disable/reenable update 사용.
-    ///
-    /// # Safety
-    /// cid, wid, ctx 유효. 메인 스레드.
-    unsafe fn reshape_and_draw(&mut self, was_ordered_in: bool) {
-        let bf = border_frame(self.target_frame, self.width);
-        // region 은 global coords 로 생성.
-        let mut region: *mut c_void = null_mut();
-        // SAFETY: bf 는 valid CgRect.
-        let err = unsafe { sl::CGSNewRegionWithRect(&raw const bf, &raw mut region) };
-        if err != 0 {
-            tracing::warn!(self.wid, "reshape: CGSNewRegionWithRect 실패 ({})", err);
-            return;
-        }
-        let Some(region_owned) = (unsafe { OwnedCf::new(region) }) else {
-            return;
-        };
-
-        if was_ordered_in {
-            // SAFETY: cid 유효.
-            unsafe { sl::SLSDisableUpdate(self.cid) };
-            // SAFETY: cid, wid 유효; order out.
-            unsafe { sl::SLSOrderWindow(self.cid, self.wid, 0, 0) };
-        }
-
-        // shape 갱신 (global region, offset 0).
-        // SAFETY: cid, wid, region 유효.
-        unsafe { sl::SLSSetWindowShape(self.cid, self.wid, 0.0, 0.0, region_owned.as_ptr()) };
-
-        // 그리기.
-        unsafe { self.draw_content() };
-
-        if was_ordered_in {
-            // SAFETY: 위에서 ordered out 했으므로 target_wid 아래 ordering 가능.
-            unsafe { sl::SLSOrderWindow(self.cid, self.wid, -1, self.target_wid) };
-            // SAFETY: cid 유효.
-            unsafe { sl::SLSReenableUpdate(self.cid) };
-            self.ordered_in = true;
-        }
-
-        // Space 보정 (새 창 위치 반영).
-        if was_ordered_in {
-            unsafe { self.ensure_same_space() };
-        }
-    }
-
-    /// context 를 지우고 stroke 를 그린다.
-    ///
-    /// # Safety
-    /// ctx, cid, wid 유효. 메인 스레드.
-    unsafe fn draw_content(&mut self) {
-        let sr = stroke_rect_local(self.target_frame, self.width);
-        let border_sz = border_local_size(self.target_frame, self.width);
-
-        // corner radius 조회 (iterator 를 직접 열어서 읽음).
-        let radius = unsafe { self.query_corner_radius() };
-
-        let (rx, ry) = clamp_radius(radius, sr);
-        let (stroke_r, stroke_g, stroke_b, stroke_a) = color_to_cg(self.color);
-
-        // CG 그리기.
-        // SAFETY: ctx 는 SLWindowContextCreate 에서 얻은 유효한 context.
-        unsafe {
-            use sl::{
-                CGContextAddPath, CGContextAddRect, CGContextBeginPath, CGContextClearRect,
-                CGContextEOClip, CGContextFlush, CGContextRestoreGState, CGContextSaveGState,
-                CGContextSetLineWidth, CGContextSetRGBStrokeColor, CGContextStrokePath,
-            };
-            use sl::{CGPathCreateWithRoundedRect, CGPathRelease};
-
-            let full_rect = CgRect {
-                origin: CgPoint { x: 0.0, y: 0.0 },
-                size: border_sz,
-            };
-
-            // 컨텍스트 초기화.
-            CGContextClearRect(self.ctx, full_rect);
-
-            // GState 저장 (clip 초기화용).
-            CGContextSaveGState(self.ctx);
-
-            // Even-odd clip: outer rect 와 target rounded rect 의 차집합.
-            let clip_path = CGPathCreateWithRoundedRect(sr, rx, ry, null_mut());
-            if !clip_path.is_null() {
-                CGContextBeginPath(self.ctx);
-                CGContextAddRect(self.ctx, full_rect);
-                CGContextAddPath(self.ctx, clip_path);
-                CGContextEOClip(self.ctx);
-                CGPathRelease(clip_path);
-            }
-
-            // Stroke.
-            CGContextSetLineWidth(self.ctx, self.width);
-            CGContextSetRGBStrokeColor(self.ctx, stroke_r, stroke_g, stroke_b, stroke_a);
-
-            let stroke_path = CGPathCreateWithRoundedRect(sr, rx, ry, null_mut());
-            if !stroke_path.is_null() {
-                CGContextBeginPath(self.ctx);
-                CGContextAddPath(self.ctx, stroke_path);
-                CGContextStrokePath(self.ctx);
-                CGPathRelease(stroke_path);
-            }
-
-            // GState 복원 (clip 해제).
-            CGContextRestoreGState(self.ctx);
-
-            // Context flush → compositor 에 전달.
-            CGContextFlush(self.ctx);
-        }
-    }
-
-    /// redraw 만 (shape 변경 없음).
-    ///
-    /// # Safety
-    /// 메인 스레드.
-    unsafe fn redraw_only(&mut self) {
-        unsafe { self.draw_content() };
-    }
-
-    /// target 의 corner radius 를 window query iterator 로 읽는다.
-    ///
-    /// # Safety
-    /// cid 유효.
-    unsafe fn query_corner_radius(&self) -> f64 {
-        // wid → CFArray<SInt32> → query → iterator → GetCornerRadii.
-        let Some(wids_arr_ptr) = (unsafe { OwnedCf::new(cf_array_from_wids(&[self.target_wid])) })
-        else {
-            return FALLBACK_RADIUS;
-        };
-        let query = unsafe { sl::SLSWindowQueryWindows(self.cid, wids_arr_ptr.as_ptr(), 0) };
-        let Some(_query_owned) = (unsafe { OwnedCf::new(query) }) else {
-            return FALLBACK_RADIUS;
-        };
-        let it = unsafe { sl::SLSWindowQueryResultCopyWindows(query) };
-        let Some(_it_owned) = (unsafe { OwnedCf::new(it) }) else {
-            return FALLBACK_RADIUS;
-        };
-        if !unsafe { sl::SLSWindowIteratorAdvance(it) } {
-            return FALLBACK_RADIUS;
-        }
-        // SAFETY: it 는 Advance 가 true 를 반환했으므로 유효.
-        unsafe { read_corner_radius(it, FALLBACK_RADIUS) }
-    }
-
-    /// target 과 같은 space 에 있도록 border 창을 이동한다.
-    ///
-    /// target 이 여러 space 에 있으면 sticky tag 적용.
-    ///
-    /// # Safety
-    /// cid, wid, target_wid 유효. 메인 스레드.
-    unsafe fn ensure_same_space(&mut self) {
-        let Some(wids_arr_ptr) = (unsafe { OwnedCf::new(cf_array_from_wids(&[self.target_wid])) })
-        else {
-            return;
-        };
-        // SAFETY: cid, wids_arr_ptr 유효; selector 0x7 = all spaces.
-        let spaces = unsafe { sl::SLSCopySpacesForWindows(self.cid, 0x7, wids_arr_ptr.as_ptr()) };
-        let Some(spaces_owned) = (unsafe { OwnedCf::new(spaces) }) else {
-            return;
-        };
-        let count = unsafe { sl::CFArrayGetCount(spaces_owned.as_ptr()) };
-
-        if count > 1 {
-            // sticky.
-            let sticky = TAG_STICKY;
-            // SAFETY: cid, wid 유효.
-            unsafe { sl::SLSSetWindowTags(self.cid, self.wid, &raw const sticky, 64) };
-        } else if count == 1 {
-            // sticky 해제.
-            let sticky = TAG_STICKY;
-            // SAFETY: cid, wid 유효.
-            unsafe { sl::SLSClearWindowTags(self.cid, self.wid, &raw const sticky, 64) };
-
-            // 첫 space 로 이동.
-            let sid_ptr = unsafe { sl::CFArrayGetValueAtIndex(spaces_owned.as_ptr(), 0) };
-            if !sid_ptr.is_null() {
-                let mut sid: i64 = 0;
-                unsafe {
-                    sl::CFNumberGetValue(
-                        sid_ptr,
-                        sl::K_CF_NUMBER_S_INT64_TYPE,
-                        &raw mut sid as *mut c_void,
-                    )
-                };
-                if sid != 0 {
-                    let Some(bwids) = (unsafe { OwnedCf::new(cf_array_from_wids(&[self.wid])) })
-                    else {
-                        return;
-                    };
-                    // SAFETY: cid, bwids, sid 유효.
-                    unsafe {
-                        sl::SLSMoveWindowsToManagedSpace(self.cid, bwids.as_ptr(), sid as u64);
-                    }
-                }
-            }
-        }
+    /// overlay frame 과 layer 경로를 `target_frame` 에 맞춘다.
+    fn apply_frame(&mut self, target_frame: CgRect) {
+        self.overlay
+            .set_frame(border_frame(target_frame, self.width));
+        let (width, radius) = (self.width, self.corner_radius);
+        without_implicit_animation(|| {
+            self.layers.set_geometry(target_frame, width, radius);
+        });
     }
 }
-
-impl Drop for BorderWindow {
-    fn drop(&mut self) {
-        // SAFETY: cid, wid, ctx 는 생성 시 유효성 확인됨; Drop 은 한 번만 호출.
-        unsafe {
-            // 먼저 화면에서 제거.
-            sl::SLSOrderWindow(self.cid, self.wid, 0, 0);
-            // Context 해제.
-            sl::CGContextRelease(self.ctx);
-            // 창 해제.
-            sl::SLSReleaseWindow(self.cid, self.wid);
-        }
-        tracing::debug!(wid = self.wid, "border 창 해제");
-    }
-}
-
-// SAFETY: BorderWindow 는 메인 스레드에서만 생성·사용.
-// raw pointer 필드로 인해 auto-Send 가 막혀 있으므로 수동으로 !Send 를 명시할 필요 없음.
-// (raw pointer 는 기본적으로 !Send + !Sync)

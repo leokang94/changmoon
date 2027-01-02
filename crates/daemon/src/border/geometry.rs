@@ -120,6 +120,19 @@ pub fn color_to_cg(c: changmoon_config::Color) -> (f64, f64, f64, f64) {
     )
 }
 
+// ── 좌표 변환 ─────────────────────────────────────────────────────────────────
+
+/// SkyLight(top-left origin) y → Cocoa(bottom-left origin) y.
+///
+/// 두 좌표계 모두 **primary display**(menu bar 가 있는 display) 기준 global 좌표다.
+/// 그래서 `primary_height` 는 primary display 의 높이여야 한다 — `NSScreen.mainScreen`
+/// (key window 가 있는 screen) 의 높이를 쓰면 key window 가 다른 monitor 로 갈 때 위치가 틀어진다.
+#[inline]
+#[must_use]
+pub fn sl_to_cocoa_y(sl_y: f64, rect_height: f64, primary_height: f64) -> f64 {
+    primary_height - sl_y - rect_height
+}
+
 // ── 단위 테스트 ───────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -337,5 +350,29 @@ mod tests {
     #[test]
     fn suitability_too_small() {
         assert!(!suitable_tags(0, 0, 20.0, 20.0));
+    }
+
+    // ── sl_to_cocoa_y ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn sl_to_cocoa_y_basic() {
+        // SkyLight y=39, h=1115, screen_height=1169 → Cocoa y = 1169-39-1115 = 15
+        let cy = sl_to_cocoa_y(39.0, 1115.0, 1169.0);
+        assert!((cy - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sl_to_cocoa_y_top_of_screen() {
+        // SkyLight y=0, h=100, screen_height=1169 → Cocoa y = 1069
+        let cy = sl_to_cocoa_y(0.0, 100.0, 1169.0);
+        assert!((cy - 1069.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sl_to_cocoa_y_display_above_primary() {
+        // primary 위쪽에 놓인 외부 monitor 의 창은 SkyLight y 가 음수다.
+        // primary 높이 1117, 창 y=-1394, h=1378 → Cocoa y = 1117 + 1394 - 1378 = 1133 (primary 위)
+        let cy = sl_to_cocoa_y(-1394.0, 1378.0, 1117.0);
+        assert!((cy - 1133.0).abs() < 1e-9);
     }
 }
